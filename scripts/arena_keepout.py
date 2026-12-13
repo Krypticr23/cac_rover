@@ -27,7 +27,9 @@ import sys
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.time import Time
 from sensor_msgs.msg import PointCloud2, PointField
+from tf2_ros import Buffer, TransformException, TransformListener
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arena_layout as A     # noqa: E402
@@ -65,8 +67,24 @@ class ArenaKeepout(Node):
         # Wall-clock timer, and the launch leaves use_sim_time off for this node: it
         # needs no sim time (stamp 0, below), and on sim time it would take every
         # /clock tick (~500 Hz) just to fire once a second.
-        self.create_timer(1.0, lambda: self.pub.publish(self.msg))
+        self.tf = Buffer()
+        self.tfl = TransformListener(self.tf, self)
+        self.create_timer(1.0, self.publish)
         self.get_logger().info(f'{len(self.pts)} keep-out points around the {A.ARENA_X} x {A.ARENA_Y} m arena')
+
+    def publish(self):
+        """Stamped with the latest time at which arena -> odom exists, so that BOTH
+        costmaps can transform it: the global one (map) and the LOCAL one (odom), whose
+        collision checks Nav2's BackUp and the controller use. Stamp 0 reached only the
+        global costmap (measured 2026-12-13 with GetCostmap: outside cells all lethal
+        in global, none in local), and BackUp walked the rover off the arena edge in
+        0.3 m steps (crater_route seed 1). Stamp 0 is kept until that TF exists."""
+        try:
+            self.msg.header.stamp = self.tf.lookup_transform('odom', self.get_parameter('frame').value,
+                                                             Time()).header.stamp
+        except TransformException:
+            pass
+        self.pub.publish(self.msg)
 
     def make_msg(self):
         """The band never changes: build the message once."""

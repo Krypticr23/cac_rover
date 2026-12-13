@@ -279,13 +279,18 @@ class CraterDetector(Node):
         pts = [((i + 0.5) * cs, (j + 0.5) * cs, 0.10) for i, j in self.confirmed]
         m = PointCloud2()
         m.header.frame_id = self.ref
-        # Stamp 0 = "use the latest transform". These points are fixed in the
-        # map frame, so the time is irrelevant, and stamped now() the LOCAL
-        # costmap (odom frame) had to wait for map->odom at that instant, which
-        # RTAB-Map publishes late: the points were dropped and the band never
-        # reached the costmap Nav2's BackUp checks (2026-12-11, oversize seed 1:
-        # BackUp reversed up the north wall and the rover flipped).
+        # Stamped with the latest time at which ref -> odom exists. The points are
+        # fixed in their frame, so any time will do, but it must be one TF can
+        # answer: stamped now() the LOCAL costmap (odom) waited for a map->odom that
+        # RTAB-Map publishes late and dropped them, and stamp 0 reached only the
+        # global costmap (measured 2026-12-13, see arena_keepout.py). Stamp 0 is
+        # the fallback until that TF exists.
         m.header.stamp.sec, m.header.stamp.nanosec = 0, 0
+        if self.ref != self.odom:
+            try:
+                m.header.stamp = self.tf.lookup_transform(self.odom, self.ref, Time()).header.stamp
+            except TransformException:
+                pass
         m.height, m.width = 1, len(pts)
         m.fields = [PointField(name=n, offset=4 * k, datatype=PointField.FLOAT32, count=1)
                     for k, n in enumerate('xyz')]
