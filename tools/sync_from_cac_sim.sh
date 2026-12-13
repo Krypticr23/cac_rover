@@ -1,0 +1,25 @@
+#!/bin/bash
+# Refresh this repo from ~/cac_sim (where the code is developed and tested in Gazebo):
+# copies the rover-side files and renames the package cac_sim -> cac_rover. Run from anywhere.
+set -euo pipefail
+SRC=~/cac_sim; DST=~/cac_rover
+LAUNCH="rover_real rover_autonomy rtabmap nav sensor_mapping bridge_test"
+SCRIPTS="rover_bridge fake_rover_base marker_localizer crater_detector arena_keepout autonomous_mission
+ loader_mission competition_mission arena_layout gen_competition gen_terrain gen_markers yolo_obstacles
+ nav_goal jetson_power_log"
+rm -rf $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
+mkdir -p $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
+for f in $LAUNCH; do cp $SRC/launch/$f.launch.py $DST/launch/; done
+for f in $SCRIPTS; do cp -p $SRC/scripts/$f.py $DST/scripts/; done
+cp -p $SRC/scripts/jetson_setup.sh $SRC/scripts/laptop_setup.sh $DST/scripts/
+cp -r $SRC/config/behavior_trees $DST/config/
+cp $SRC/config/{nav2_rover.yaml,fastdds_large_images.xml,rover_real.rviz,rover_nav.rviz,sensor_mapping.rviz,slam_toolbox_rover.yaml} $DST/config/
+cp $SRC/urdf/{cac_bot,rover}.urdf.xacro $DST/urdf/
+cp -r $SRC/meshes/cac_bot $DST/meshes/
+# package name
+grep -rl cac_sim $DST/launch $DST/scripts $DST/urdf $DST/config | xargs -r sed -i 's/cac_sim_main/cac_rover/g; s/cac_sim/cac_rover/g'
+# the Jetson drives cac_bot
+sed -i "s/arg('model', default_value='rover', description=\"urdf\/<model>.urdf.xacro: 'rover' or 'cac_bot'\")/arg('model', default_value='cac_bot', description=\"urdf\/<model>.urdf.xacro: 'cac_bot' (the rover) or 'rover' (the old sim design)\")/" $DST/launch/rover_real.launch.py
+grep -q "default_value='cac_bot', description=\"urdf" $DST/launch/rover_real.launch.py
+find $DST -name __pycache__ -prune -exec rm -rf {} +
+echo exported

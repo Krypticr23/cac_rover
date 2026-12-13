@@ -1,0 +1,88 @@
+# cac_rover
+
+The code that runs **on the rover**: cac_bot driven by a **Jetson Orin Nano** (JetPack 6, Ubuntu
+22.04, **ROS 2 Humble**). It covers the drive link to the team's ESP32, the RPLidar and
+RealSense drivers, RTAB-Map, Nav2, and the full-autonomy stack (marker localizer, crater
+detector, keep-out band, mission).
+
+It is exported from the simulation repo `cac_sim` (Jazzy + Gazebo), where all of this is
+developed and tested. Nothing here needs Gazebo. `tools/sync_from_cac_sim.sh` refreshes this
+repo from a `~/cac_sim` checkout.
+
+## Setup on the Jetson (once)
+
+```bash
+git clone <this repo> ~/cac_rover
+bash ~/cac_rover/scripts/jetson_setup.sh          # ROS packages, udev, build, power mode 15W
+bash ~/cac_rover/scripts/jetson_setup.sh --yolo   # also the YOLO venv (then follow what it prints)
+source ~/cac_ws/install/setup.bash                # add to ~/.bashrc
+```
+
+- **Power mode.** `jetson_setup.sh` picks the nvpmodel mode by **name** (`POWER_MODE=15W` by
+  default; `POWER_MODE=MAXN_SUPER` for full speed). It leaves the clocks to DVFS. `--max-perf`
+  also runs `jetson_clocks`, which pins every clock at its maximum, so use it for benchmarking only.
+- **Ports.** The udev rules create `/dev/rplidar` (CP2102) and `/dev/rover_mcu` (CH340/CH9102).
+  If the ESP32 is also a CP2102, pass `mcu_port:=/dev/serial/by-id/...` instead.
+- **OpenCV.** JetPack's OpenCV 4.8 is used as-is: it includes `cv2.aruco`. Do not install
+  python3-opencv over it.
+
+## Run
+
+```bash
+# 1. bring-up: sensors, ESP32 bridge, RTAB-Map, Nav2, localizer, craters. Drive with teleop.
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=0.42 camera_pitch_deg:=0 lidar_height:=0.55
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+ros2 topic echo /localization/status       # "initialized": true once the start-zone tags agree
+
+# 2. the mission, wheels only (the ESP32 link has no arm): anchor, find the pile, Nav2 legs
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... mission:=true
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... mission:=true pile:=7.6,2.5   # no pile built
+
+# STOP the wheels (held until false)
+ros2 topic pub --once /estop std_msgs/msg/Bool '{data: true}'
+
+# lower-level launches
+ros2 launch cac_rover rover_real.launch.py                         # lidar + bridge + slam_toolbox
+ros2 launch cac_rover rover_real.launch.py mapping:=rtabmap lidar_tilt_deg:=0 odom_source:=icp nav:=true
+ros2 launch cac_rover bridge_test.launch.py                        # bridge vs a fake board, no hardware
+ros2 launch cac_rover sensor_mapping.launch.py                     # lidar + camera mapping bench
+```
+
+Run RViz on a laptop with the same `ROS_DOMAIN_ID`, not on the Jetson
+(`config/rover_nav.rviz`).
+
+### Arguments that must match the robot
+
+| argument | default | what |
+|---|---|---|
+| `camera_height`, `camera_pitch_deg`, `lidar_height` | sim mast (0.80 m, 20 deg, 0.90 m) | **measure them.** The localizer rejects tag fixes when the camera height is more than 0.12 m off. |
+| `swap_sides`, `invert_left`, `invert_right` | true, false, false | wheel wiring; check with the wheels off the ground |
+| `lidar_yaw_deg` | 0 | 180 if forward driving shows as backward `/odom_icp` |
+| `lidar_tilt_deg` | 0 | the real lidar is level |
+| `pwm_limit` | 80 | max pwm of 255 sent to the ESP32 |
+| `max_wheel_speed` | 0.419 | wheel m/s at pwm 255 (computed, not measured) |
+| `odom_source` | icp | the team sketch has no encoders |
+| `database_path` | `~/.ros/real_rover.db` | **RTAB-Map deletes it at every start** |
+| `power_log` | auto | energy log via `tegrastats`, saved to `~/cac_runs/power_*.csv` with Wh |
+
+## What was optimised for the Jetson
+
+- RTAB-Map `profile:=jetson`: map nodes at 1 Hz, fewer features (same accuracy on the sim's
+  run 14 replay, about 40% less CPU).
+- RealSense at 640x480 @ 15 Hz, with the driver's point cloud off. The colour clouds for the
+  crater detector and pile finder are made once, in C++, inside the Nav2 container. The pile
+  finder's cloud is only produced while the mission is looking.
+- Fast DDS shared-memory profile for whole camera frames (`config/fastdds_large_images.xml`).
+- marker_localizer looks at no more than 5 frames/s, and the crater detector at no more than 5 Hz.
+- YOLO: the annotated image and markers are only drawn and sent while someone subscribes. Depth is
+  converted per box, not per frame. The CSV is written every 2 s, not every frame. Default 8 frames/s.
+- The mission runs on a single-threaded executor (measured at about 1/5 the CPU of the
+  multi-threaded one). In drive-only mode it also drops the 20 Hz arm and gate re-send.
+- nvpmodel at 15W with DVFS, instead of locked max clocks.
+
+## Status
+
+Bench-tested on Humble in a container against `fake_rover_base.py --protocol drive`, which plays the
+team ESP32 sketch, with no sensors. **Nothing has run on the Jetson or the real sensors yet.**
+See cac_sim's README, "Real rover: the autonomy stack", for the details and the checks to do
+before the wheels go on the ground.
