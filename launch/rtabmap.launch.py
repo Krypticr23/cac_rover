@@ -36,7 +36,8 @@ THE WALL RULE. "The walls shall not be used for the purposes of mapping
 autonomous navigation", and the team must prove it to the inspection judges.
 A 360 deg scanner in a 9 x 5 m bin sees the walls in every scan, and ICP will
 lock onto them, because on flat sand they are the best structure in view.
-lidar_range_max caps the range used for registration AND the grid. It is 0
+lidar_range_max caps the range used for registration, and the grid too when the
+scan feeds it (grid_sensor 0 or 2; the depth-only grid stays at 4 m). It is 0
 (off) by default, so the sim map is honest about what the sensor sees; agree
 the real value with the judges, and re-check localisation with it set,
 because once the walls are gone ICP has only the boulders and the column.
@@ -121,6 +122,14 @@ RTABMAP_PARAMS = {
     'RGBD/AngularUpdate': '0.05',
     'RGBD/LinearUpdate': '0.05',
     'Rtabmap/LoopThr': '0.15',
+    # Reject a loop closure when the optimised graph strains a link by over 1 sigma
+    # (default 3). On sand, a pile view can match the start with 25+ inliers: such
+    # false closures snapped the map 3-6 m in 3 of 12 sim runs (2026-12-14:
+    # schematic, crowded, crater_route) and the rover drove onto a wall. Reprocessing
+    # 5 of those databases: at 3.0, 4 false closures were kept; at 1.0, none, and the
+    # true ones were kept (54/54, 75/76, 293/297, 327/323). Vis/MinInliers 40
+    # stopped none of them, and MinInliersDistribution 0.05 dropped most true ones.
+    'RGBD/OptimizeMaxError': '1.0',
     # No loop closures against the last 30 nodes (~15 s of driving), where
     # wheel+gyro odometry is better than any visual match on sand. 2026-10-20 a
     # closure between nodes 11 apart (48->59) put two views 1.13 m apart (truth;
@@ -136,7 +145,12 @@ RTABMAP_PARAMS = {
     'Grid/Sensor': '1',
     'Grid/3D': 'false',
     'Grid/CellSize': '0.05',
-    'Grid/RangeMax': '6.0',
+    # 4 m (was 6). Past ~4 m the depth camera's ground rows have no reliable surface
+    # normal and came out as streaks of 'obstacle' straight across the arena, which
+    # left no path (slalom seed 1, 2026-12-14). Reprocessing that run's database:
+    # 6 m 1733 occupied cells with the streaks, 4 m 602 with them gone and both
+    # boulder rows still there. Nav2 replans at 1 Hz as the rover closes in.
+    'Grid/RangeMax': '4.0',
     'Grid/NormalsSegmentation': 'true',
     'Grid/MaxGroundAngle': '25',      # sand slopes and crater rims count as ground
     'Grid/MaxObstacleHeight': '1.2',
@@ -267,7 +281,9 @@ def launch_setup(context):
         slam_params['Icp/RangeMax'] = range_max
         slam_params['Icp/RangeMin'] = icp_range_min
         slam_params['Icp/CorrespondenceRatio'] = icp_ratio
-        slam_params['Grid/RangeMax'] = range_max if float(range_max) > 0 else RTABMAP_PARAMS['Grid/RangeMax']
+        if grid_sensor != '1' and float(range_max) > 0:
+            # the lidar's cap only matters to the grid when the scan feeds it
+            slam_params['Grid/RangeMax'] = range_max
         if not rtabmap_takes_scan:
             slam_params.pop('subscribe_scan_cloud')
         elif lidar_input == 'cloud':
