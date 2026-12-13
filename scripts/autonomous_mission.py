@@ -67,6 +67,7 @@ import rclpy
 import rclpy.executors
 from geometry_msgs.msg import PoseStamped
 from nav2_msgs.action import NavigateToPose
+from nav2_msgs.srv import GetCostmap
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
 from rclpy.qos import qos_profile_sensor_data
@@ -242,6 +243,7 @@ class AutoLoader(L.Loader):
         self.tf = Buffer(cache_time=Duration(seconds=30))
         self.tfl = TransformListener(self.tf, self, spin_thread=False)
         self.nav = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+        self.costmap_cli = self.create_client(GetCostmap, '/global_costmap/get_costmap')
         self.status_pub = self.create_publisher(String, '/mission/status', 10)
         self.loc_status = {}
         self.create_subscription(String, '/localization/status', self.on_loc, 10)
@@ -257,6 +259,77 @@ class AutoLoader(L.Loader):
 
     def on_gt(self, msg):           # never: see __init__
         pass
+
+    # rear corners of the body from base_footprint (evaluate_run.BODY), and how far
+    # inside the arena edge they must stay when reversing (the real arena has walls)
+    REAR, HALF_W, EDGE_MARGIN = -0.25, 0.27, 0.35
+
+    def rear_clear(self, p):
+        """Are both rear corners at least EDGE_MARGIN inside the arena at pose p?"""
+        x, y, th = p
+        c, s = math.cos(th), math.sin(th)
+        m = self.EDGE_MARGIN
+        for fy in (-self.HALF_W, self.HALF_W):
+            cx, cy = x + c * self.REAR - s * fy, y + s * self.REAR + c * fy
+            if not (m <= cx <= A.ARENA_X - m and m <= cy <= A.ARENA_Y - m):
+                return False
+        return True
+
+    def free_behind(self, max_d=2.0):
+        """Metres the rover can reverse before its rear comes within 0.1 m of a LETHAL cell of
+        Nav2's global costmap (what has been mapped: boulders, craters, the keep-out band),
+        or max_d. None if the costmap or TF is not available."""
+        if not self.costmap_cli.service_is_ready():
+            return None
+        fut = self.costmap_cli.call_async(GetCostmap.Request())
+        t0 = time.monotonic()
+        while not fut.done() and time.monotonic() - t0 < 1.5:
+            time.sleep(0.02)
+        if not fut.done() or fut.result() is None:
+            return None
+        m = fut.result().map
+        md = m.metadata
+        try:
+            T = tf_matrix(self.tf.lookup_transform(m.header.frame_id or 'map', 'arena', Time()).transform)
+        except TransformException:
+            return None
+        grid = np.frombuffer(bytes(m.data), dtype=np.uint8).reshape(md.size_y, md.size_x)
+        x, y, th = self.pose
+        c, s_ = math.cos(th), math.sin(th)
+        for d in np.arange(0.0, max_d + 1e-6, 0.05):
+            bx = self.REAR - 0.05 - d               # body x of the probe line, behind the rear
+            for fy in np.linspace(-self.HALF_W, self.HALF_W, 7):
+                ax, ay = x + c * bx - s_ * fy, y + s_ * bx + c * fy
+                q = T @ np.array([ax, ay, 0.0, 1.0])
+                i = int((q[0] - md.origin.position.x) / md.resolution)
+                j = int((q[1] - md.origin.position.y) / md.resolution)
+                if 0 <= i < md.size_x and 0 <= j < md.size_y and grid[j, i] == 254:
+                    return max(0.0, d - 0.10)
+        return max_d
+
+    def straight(self, v, lane_y, until, timeout=30, stall=None, heading=0.0):
+        """Loader.straight, but a REVERSE move also ends when the rear would come within
+        EDGE_MARGIN of the arena edge, or within 0.1 m of a mapped obstacle behind it
+        (free_behind; 2026-12-13, slalom seed 1: the back-out after unloading touched
+        two boulders of the column behind the berm strip). Reversing is blind (the camera faces forward):
+        2026-12-13, slalom seed 1, the retry back-off after failed Nav2 goals reversed
+        the rover over the west edge, where it stuck with its wheels spinning and the
+        wheel odometry walked the pose estimate 6 m away."""
+        if v < 0:
+            if not self.rear_clear(self.pose):
+                self.event('safety', f'no reverse at ({self.pose[0]:.2f}, {self.pose[1]:.2f}): '
+                                     f'rear within {self.EDGE_MARGIN} m of the arena edge')
+                return 'edge'
+            free = self.free_behind()
+            if free is not None and free < 0.03:
+                self.event('safety', f'no reverse at ({self.pose[0]:.2f}, {self.pose[1]:.2f}): '
+                                     f'obstacle right behind')
+                return 'obstacle'
+            x0, y0 = self.pose[0], self.pose[1]
+            done = until
+            until = lambda p: (done(p) or not self.rear_clear(p)    # noqa: E731
+                               or (free is not None and math.hypot(p[0] - x0, p[1] - y0) >= free))
+        return super().straight(v, lane_y, until, timeout=timeout, stall=stall, heading=heading)
 
     def arm_to(self, q, secs):
         if self.drive_only:         # no arm on the link: nothing to wait for
@@ -331,12 +404,33 @@ class AutoLoader(L.Loader):
                 continue
             rf = gh.get_result_async()
             t0 = self.now()
+            t_near = None
+            arrived = False
             while not rf.done():
                 if self.now() - t0 > timeout:
                     gh.cancel_goal_async()
                     self.event('nav', f'goal ({x:.2f}, {y:.2f}) timed out')
                     break
+                # Close enough: on the spot but not at the heading, which this
+                # controller (no turning in place) can take minutes to settle;
+                # every caller aligns the heading itself next. 2026-12-13,
+                # schematic seed 1: 175 s dithering 0.2 m from the berm approach.
+                if math.hypot(self.pose[0] - x, self.pose[1] - y) < 0.25:
+                    t_near = t_near or self.now()
+                    if self.now() - t_near > 6.0:
+                        gh.cancel_goal_async()
+                        arrived = True
+                        break
+                else:
+                    t_near = None
                 time.sleep(0.1)
+            if arrived:
+                self.stop(0.3)
+                ex, ey, eth = self.pose
+                self.event('nav', f'at ({x:.2f}, {y:.2f}) in {self.now() - t0:.0f} s, off by '
+                                  f'{math.hypot(ex - x, ey - y):.2f} m / {math.degrees(wrap(eth - yaw)):+.0f} deg '
+                                  f'(heading left to align)')
+                return True
             res = rf.result() if rf.done() else None
             if res is not None and res.status == 4:     # SUCCEEDED
                 ex, ey, eth = self.pose
@@ -347,10 +441,26 @@ class AutoLoader(L.Loader):
             code = getattr(res.result, 'error_code', 0) if res is not None else -1
             self.event('nav', f'attempt {k + 1} to ({x:.2f}, {y:.2f}) failed: '
                               f'{NAV_ERRORS.get(code, code)}')
-            # back off whatever it is pressed against, then retry
+            if k == 0:
+                # Face the goal first: Smac (Reeds-Shepp, r 0.6 m) cannot turn the rover
+                # round in a pocket, and the rover can, in place. 2026-12-13, slalom seed 1:
+                # the anchor search had left it facing the west edge between the start
+                # markers and the north band, and every goal came back NO_VALID_PATH.
+                self.face(x, y)
+                continue
+            # back off whatever it is pressed against (never over an edge), then retry
             self.straight(-0.12, self.pose[1], lambda p, s=self.pose: math.hypot(p[0] - s[0], p[1] - s[1]) > 0.25,
                           timeout=6, heading=self.pose[2])
         return False
+
+    def face(self, x, y):
+        """Turn in place towards arena point (x, y), if more than 30 deg off and the point
+        is more than 1.5 m away (close by, Nav2's own arcs do better than a pivot)."""
+        bearing = math.atan2(y - self.pose[1], x - self.pose[0])
+        far = math.hypot(x - self.pose[0], y - self.pose[1]) > 1.5
+        if far and abs(wrap(bearing - self.pose[2])) > math.radians(30):
+            self.event('nav', f'turning in place to face ({x:.2f}, {y:.2f})')
+            self.align(bearing, tol=0.15, timeout=25)
 
     # ------------------------------------------------------------------ sensing
     def T_arena(self, frame, stamp=None):
@@ -415,6 +525,7 @@ def find_pile(node, log, ys=(2.5, 3.6, 1.4)):
     """Look-out poses west of the excavation zone; returns the pile dict or None."""
     finder = PileFinder(node)
     for y in ys:
+        node.face(6.9, y)           # out of whatever pocket the anchor search turned into
         if not node.nav_to(6.9, y, 0.0):
             continue
         for yaw in (0.0, 0.6, -0.6):

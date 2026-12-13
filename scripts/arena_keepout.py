@@ -11,7 +11,13 @@ boundary is worth asking at inspection; without one, staying off the walls
 rests on localisation alone.
 
     /arena/keepout   sensor_msgs/PointCloud2, frame 'arena', points every
-                     `spacing` m on `rows` lines from the wall inward to `band`
+                     `spacing` m on lines from `outside` m beyond the wall line
+                     to `band` m inside it
+
+Beyond the line is lethal too, not only the band: outside the arena the maps are
+UNKNOWN, which the planner may cross (allow_unknown), and a 0.10 m band alone was
+not enough. 2026-12-13, crater_route seed 1: the planner's reverse legs and the
+BackUp recovery walked the rover out over the NW corner, where it wedged.
 """
 
 import os
@@ -27,10 +33,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arena_layout as A     # noqa: E402
 
 
-def band_points(lx, ly, band, spacing, z=0.10):
+def band_points(lx, ly, band, spacing, z=0.10, outside=0.0):
+    """Rectangles at d = -outside .. band from the wall line (negative = outside)."""
     pts = []
+    n_out = int(round(outside / spacing))
     n_rows = max(1, int(round(band / spacing)) + 1)
-    for r in range(n_rows):
+    for r in range(-n_out, n_rows):
         d = r * spacing
         nx, ny = int(round((lx - 2 * d) / spacing)), int(round((ly - 2 * d) / spacing))
         for k in range(nx + 1):
@@ -48,9 +56,11 @@ class ArenaKeepout(Node):
         self.declare_parameter('frame', 'arena')
         self.declare_parameter('band', 0.10)      # m inside the wall line that is lethal
         self.declare_parameter('spacing', 0.05)
+        self.declare_parameter('outside', 0.70)   # m beyond the wall line that is lethal too
         self.pub = self.create_publisher(PointCloud2, '/arena/keepout', 1)
         self.pts = band_points(A.ARENA_X, A.ARENA_Y, self.get_parameter('band').value,
-                               self.get_parameter('spacing').value)
+                               self.get_parameter('spacing').value,
+                               outside=self.get_parameter('outside').value)
         self.msg = self.make_msg()
         # Wall-clock timer, and the launch leaves use_sim_time off for this node: it
         # needs no sim time (stamp 0, below), and on sim time it would take every
