@@ -6,7 +6,7 @@ SRC=~/cac_sim; DST=~/cac_rover
 LAUNCH="rover_real rover_autonomy rtabmap nav sensor_mapping bridge_test"
 SCRIPTS="rover_bridge fake_rover_base marker_localizer crater_detector arena_keepout autonomous_mission
  loader_mission competition_mission arena_layout gen_competition gen_terrain gen_markers yolo_obstacles
- nav_goal jetson_power_log"
+ nav_goal jetson_power_log safety_monitor preflight calibrate run_logger run_report trail_publisher"
 rm -rf $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
 mkdir -p $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
 for f in $LAUNCH; do cp $SRC/launch/$f.launch.py $DST/launch/; done

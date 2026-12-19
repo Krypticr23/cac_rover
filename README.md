@@ -60,10 +60,36 @@ Run RViz on a laptop with the same `ROS_DOMAIN_ID`, not on the Jetson
 | `lidar_yaw_deg` | 0 | 180 if forward driving shows as backward `/odom_icp` |
 | `lidar_tilt_deg` | 0 | the real lidar is level |
 | `pwm_limit` | 80 | max pwm of 255 sent to the ESP32 |
-| `max_wheel_speed` | 0.419 | wheel m/s at pwm 255 (computed, not measured) |
+| `max_wheel_speed` | 0.419 | wheel m/s at pwm 255: 50 rpm x 0.160 m wheel, computed, not measured |
 | `odom_source` | icp | the team sketch has no encoders |
 | `database_path` | `~/.ros/real_rover.db` | **RTAB-Map deletes it at every start** |
 | `power_log` | auto | energy log via `tegrastats`, saved to `~/cac_runs/power_*.csv` with Wh |
+
+### On the day: the berm and the arena
+
+CAC gives the berm zone's centre **relative to the starting zone's top-left
+corner**, the way the rulebook diagram does: X metres to the right, Y metres
+**down**. Pass the numbers exactly as given. Also pass the arena size if you
+measure it (the rulebook says "approximately 9 m x 5 m"):
+
+```bash
+ros2 launch cac_rover rover_autonomy.launch.py ... berm:=1.0,4.25 arena:=9,5
+python3 scripts/arena_layout.py                                  # defaults
+CAC_BERM=1.1,4.1 CAC_ARENA=8.9,5.0 python3 scripts/arena_layout.py   # check the numbers first
+```
+
+Everything else comes from the printed zone sizes:
+- start zone: 2 x 2 m in the top-left corner;
+- construction zone: 2 x 1.5 m in the bottom-left corner;
+- excavation zone: the last 1.5 m at the far end;
+- pile look-outs: 0.6 m before the excavation zone;
+- berm approach: 0.7 m east of the drop point.
+
+The launch prints the resulting layout. It refuses a berm outside the arena.
+It warns when the berm is not in the bottom-left corner, which usually means
+X and Y were swapped or Y was measured up instead of down. The start-zone tags
+are placed from the same corner: tag 0 on the west wall, 1.00 m down from it;
+tag 1 1.00 m right and 1.95 m down.
 
 ## What was optimised for the Jetson
 
