@@ -1,7 +1,7 @@
 # cac_rover
 
-The code that runs **on the rover**: cac_bot driven by a **Jetson Orin Nano** (JetPack 6, Ubuntu
-22.04, **ROS 2 Humble**). It covers the drive link to the team's ESP32, the RPLidar and
+The code that runs **on the rover**: cac_bot driven by a **Jetson Orin Nano** (JetPack 7.2+, Ubuntu
+24.04, **ROS 2 Jazzy**, the same ROS as the sim; JetPack 6 / Ubuntu 22.04 / Humble still works). It covers the drive link to the team's ESP32, the RPLidar and
 RealSense drivers, RTAB-Map, Nav2, and the full-autonomy stack (marker localizer, crater
 detector, keep-out band, mission).
 
@@ -10,6 +10,16 @@ developed and tested. Nothing here needs Gazebo. `tools/sync_from_cac_sim.sh` re
 repo from a `~/cac_sim` checkout.
 
 ## Setup on the Jetson (once)
+
+**Flash JetPack 7.2 or later** (Jetson Linux R39, Ubuntu 24.04). The Orin Nano dev kit has no SD
+card image for JetPack 7: install from NVIDIA's USB ISO or SDK Manager. The board's UEFI/QSPI
+firmware must already be the JetPack 6 generation; a kit on older factory firmware needs the
+JetPack 6 update first (NVIDIA's Orin Nano dev kit guide). `cat /etc/nv_tegra_release` shows what
+is installed (R39 = JetPack 7, R36 = JetPack 6).
+
+`jetson_setup.sh` picks the ROS distro from the Ubuntu release (24.04 -> Jazzy, 22.04 -> Humble)
+and installs ROS 2 itself if `/opt/ros/<distro>` is missing. `rover_autostart.sh` sources
+whichever is installed.
 
 ```bash
 git clone <this repo> ~/cac_rover
@@ -23,8 +33,10 @@ source ~/cac_ws/install/setup.bash                # add to ~/.bashrc
   also runs `jetson_clocks`, which pins every clock at its maximum, so use it for benchmarking only.
 - **Ports.** The udev rules create `/dev/rplidar` (CP2102) and `/dev/rover_mcu` (CH340/CH9102).
   If the ESP32 is also a CP2102, pass `mcu_port:=/dev/serial/by-id/...` instead.
-- **OpenCV.** JetPack's OpenCV 4.8 is used as-is: it includes `cv2.aruco`. Do not install
-  python3-opencv over it.
+- **OpenCV.** If the system OpenCV has `cv2.aruco` (JetPack 6 ships 4.8) it is kept. Otherwise
+  the setup installs Ubuntu's `python3-opencv` (24.04: 4.6, which has aruco).
+- **YOLO / torch.** The CUDA torch wheels are per JetPack: 7.2 is CUDA 13 + Python 3.12, so
+  JetPack 6 wheels will not load. Rebuild the TensorRT engine on the board after reflashing.
 
 ## Run
 
@@ -142,7 +154,8 @@ tag 1 1.00 m right and 1.95 m down.
 
 ## Status
 
-Bench-tested on Humble in a container against `fake_rover_base.py --protocol drive`, which plays the
+Bench-tested on Humble in a container, and the launch files on Jazzy (Ubuntu 24.04, x86 laptop),
+against `fake_rover_base.py --protocol drive`, which plays the
 team ESP32 sketch, with no sensors. **Nothing has run on the Jetson or the real sensors yet.**
 See cac_sim's README, "Real rover: the autonomy stack", for the details and the checks to do
 before the wheels go on the ground.

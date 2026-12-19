@@ -3,7 +3,7 @@
 <package format="3">
   <name>cac_rover</name>
   <version>0.1.0</version>
-  <description>cac_bot on the Jetson Orin Nano (ROS 2 Humble): the drive bridge to the team ESP32,
+  <description>cac_bot on the Jetson Orin Nano (JetPack 7.2: ROS 2 Jazzy; JetPack 6: Humble): the drive bridge to the team ESP32,
     RPLidar + RealSense, RTAB-Map, Nav2 and the full-autonomy stack from cac_sim. No Gazebo.</description>
   <maintainer email="noreply@example.com">cac team</maintainer>
   <license>Apache-2.0</license>
