@@ -30,7 +30,7 @@ source ~/cac_ws/install/setup.bash                # add to ~/.bashrc
 
 ```bash
 # 1. bring-up: sensors, ESP32 bridge, RTAB-Map, Nav2, localizer, craters. Drive with teleop.
-ros2 launch cac_rover rover_autonomy.launch.py camera_height:=0.42 camera_pitch_deg:=0 lidar_height:=0.55
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=0.60 camera_pitch_deg:=15 lidar_height:=0.70
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
 ros2 topic echo /localization/status       # "initialized": true once the start-zone tags agree
 
@@ -51,11 +51,45 @@ ros2 launch cac_rover sensor_mapping.launch.py                     # lidar + cam
 Run RViz on a laptop with the same `ROS_DOMAIN_ID`, not on the Jetson
 (`config/rover_nav.rviz`).
 
+### Start on boot
+
+A systemd service, `cac_rover`, starts the stack whenever the Jetson powers on. Install it once:
+
+```bash
+bash ~/cac_rover/scripts/rover_autostart.sh --install   # asks for sudo; enables the service
+sudo systemctl start cac_rover                          # start now (or reboot)
+```
+
+Its settings are in `~/.config/cac_rover/autostart.env`. Edit that file, then run
+`sudo systemctl restart cac_rover` (no reinstall needed):
+
+```bash
+ROS_DOMAIN_ID=0
+LAUNCH_FILE=rover_autonomy.launch.py
+LAUNCH_ARGS="camera_height:=0.60 camera_pitch_deg:=15 lidar_height:=0.70"   # your measured values
+DEVICE_WAIT=60      # s to wait for /dev/rplidar and /dev/rover_mcu
+```
+
+By default it starts the **bring-up only; the wheels do not move**. Add `mission:=true` to
+`LAUNCH_ARGS` only if the rover should drive off by itself about 30 s after power-on
+(`mission_delay`). Keep the e-stop in reach when you do.
+
+```bash
+systemctl status cac_rover                  # running?
+journalctl -u cac_rover -f                  # live log (journalctl -u cac_rover -b: this boot)
+sudo systemctl stop cac_rover               # stop it, e.g. before running a launch by hand
+sudo systemctl disable cac_rover            # stop starting on boot (enable: turn it back on)
+bash ~/cac_rover/scripts/rover_autostart.sh --uninstall   # remove the service
+```
+
+The service restarts the stack 5 s after a crash. Only one copy can own the serial ports, so
+stop the service before you run `ros2 launch` yourself.
+
 ### Arguments that must match the robot
 
 | argument | default | what |
 |---|---|---|
-| `camera_height`, `camera_pitch_deg`, `lidar_height` | sim mast (0.80 m, 20 deg, 0.90 m) | **measure them.** The localizer rejects tag fixes when the camera height is more than 0.12 m off. |
+| `camera_height`, `camera_pitch_deg`, `lidar_height` | sim mast (0.60 m, 15 deg, 0.70 m) | **measure them.** The localizer rejects tag fixes when the camera height is more than 0.12 m off. |
 | `swap_sides`, `invert_left`, `invert_right` | true, false, false | wheel wiring; check with the wheels off the ground |
 | `lidar_yaw_deg` | 0 | 180 if forward driving shows as backward `/odom_icp` |
 | `lidar_tilt_deg` | 0 | the real lidar is level |

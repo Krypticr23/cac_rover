@@ -11,7 +11,7 @@ rm -rf $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
 mkdir -p $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
 for f in $LAUNCH; do cp $SRC/launch/$f.launch.py $DST/launch/; done
 for f in $SCRIPTS; do cp -p $SRC/scripts/$f.py $DST/scripts/; done
-cp -p $SRC/scripts/jetson_setup.sh $SRC/scripts/laptop_setup.sh $DST/scripts/
+cp -p $SRC/scripts/jetson_setup.sh $SRC/scripts/laptop_setup.sh $SRC/scripts/rover_autostart.sh $DST/scripts/
 cp -r $SRC/config/behavior_trees $DST/config/
 cp $SRC/config/{nav2_rover.yaml,fastdds_large_images.xml,rover_real.rviz,rover_nav.rviz,sensor_mapping.rviz,slam_toolbox_rover.yaml} $DST/config/
 cp $SRC/urdf/{cac_bot,rover}.urdf.xacro $DST/urdf/
