@@ -152,7 +152,8 @@ stop the service before you run `ros2 launch` yourself.
 | `lidar_tilt_deg` | 0 | the real lidar is level |
 | `pwm_limit` | 80 | max pwm of 255 sent to the ESP32 |
 | `max_wheel_speed` | 0.419 | wheel m/s at pwm 255: 50 rpm x 0.160 m wheel, computed, not measured |
-| `odom_source` | icp | the team sketch has no encoders |
+| `odom_source` | icp | lidar odometry. The v1 drive sketch has no encoders; with the v2 board, `wheel` (EKF of encoders + gyro) becomes an option, untested |
+| `encoders`, `ticks_per_rev` | true, 1440 | the v2 drive board's `ENC` lines drive `/odom` while they arrive (dead reckoning from the commands without them, as with v1). `ticks_per_rev` = counts per WHEEL turn, x4: `calibrate.py drive` measures it |
 | `database_path` | `~/.ros/real_rover.db` | **RTAB-Map deletes it at every start** |
 | `power_log` | auto | energy log via `tegrastats`, saved to `~/cac_runs/power_*.csv` with Wh |
 

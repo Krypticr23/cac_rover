@@ -127,6 +127,11 @@ python3 scripts/calibrate.py spin --yes             # track_scale
 
 Each prints the launch argument to change. Restart with them before stage 6.
 
+With the v2 drive board, first check `ros2 topic echo /rover/status`: it must say `ENC live`,
+and all four counts (FL FR RL RR) must count UP when the wheels drive forward. Fix a wheel
+that counts down in the sketch's `ENC_INV`, so that positive pwm counts up. Then
+`calibrate.py drive` prints **two** numbers, `ticks_per_rev` and `max_wheel_speed`; pass both.
+
 ## Stage 6: the mission without the arm
 
 ```bash
