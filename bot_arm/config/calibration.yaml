@@ -1,0 +1,3 @@
+# Written by arm_cli.py (trim / flip / save-pose). Overrides servos.yaml.
+servos: {}
+poses: {}

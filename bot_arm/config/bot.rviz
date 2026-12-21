@@ -1,0 +1,39 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 0.1
+      Plane Cell Count: 20
+      Offset: {X: 0, Y: 0, Z: 0}
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+    - Class: rviz_default_plugins/Axes
+      Name: forward (red = +x)
+      Enabled: true
+      Reference Frame: base_footprint
+      Length: 0.5
+      Radius: 0.01
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+  Global Options:
+    Fixed Frame: base_footprint
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 2.4
+      Focal Point: {X: 0.1, Y: -0.2, Z: 0.25}
+      Pitch: 0.5
+      Yaw: 5.6
+Window Geometry:
+  Width: 1200
+  Height: 800

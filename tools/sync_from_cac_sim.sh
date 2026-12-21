@@ -21,5 +21,12 @@ grep -rl cac_sim $DST/launch $DST/scripts $DST/urdf $DST/config | xargs -r sed -
 # the Jetson drives cac_bot
 sed -i "s/arg('model', default_value='rover', description=\"urdf\/<model>.urdf.xacro: 'rover' or 'cac_bot'\")/arg('model', default_value='cac_bot', description=\"urdf\/<model>.urdf.xacro: 'cac_bot' (the rover) or 'rover' (the old sim design)\")/" $DST/launch/rover_real.launch.py
 grep -q "default_value='cac_bot', description=\"urdf" $DST/launch/rover_real.launch.py
+# the arm package (bot_arm, from ~/cac_ws/src/bot_arm): its own ROS package in bot_arm/;
+# jetson_setup.sh links it into the workspace (colcon does not look inside a package)
+ARM=~/cac_ws/src/bot_arm
+rm -rf $DST/bot_arm
+mkdir -p $DST/bot_arm
+cp -r $ARM/CMakeLists.txt $ARM/package.xml $ARM/README.md $ARM/config $ARM/firmware $ARM/launch \
+      $ARM/meshes $ARM/scripts $ARM/tools $ARM/urdf $DST/bot_arm/
 find $DST -name __pycache__ -prune -exec rm -rf {} +
 echo exported

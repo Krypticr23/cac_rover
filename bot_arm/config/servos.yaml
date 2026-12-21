@@ -1,0 +1,87 @@
+# Arm servos: 4 x 270-degree hobby servos (PWM position servos, no feedback).
+#
+# Angles here are JOINT angles in DEGREES, the same zero and sign as the URDF
+# (urdf/bot.urdf, from the Fusion export). Joint 0 = the CAD pose: arm stretched
+# straight out horizontally to the RIGHT of the robot (Fusion +x; the robot's
+# front is Fusion +y, the gate / mast side). URDF limits are +-135 deg = the servo's
+# full 270 deg travel, so joint 0 must be the servo's CENTRE pulse.
+#
+# servo angle (deg from centre) = direction * joint_deg + trim_deg
+# pulse (us) = (min_us + max_us)/2 + servo angle * (max_us - min_us) / range_deg
+#
+# direction / trim_deg are found on the robot (README "Zeroing") and written to
+# calibration.yaml by `arm_cli.py trim`; values there override these.
+
+backend: none            # none (no hardware) | serial (ESP32 sketch) | pca9685 (I2C board)
+
+serial:
+  port: /dev/ttyUSB0
+  baud: 115200
+
+pca9685:
+  bus: 7                 # Jetson Orin Nano 40-pin header pins 3/5 = I2C bus 7
+  address: 0x40
+  freq_hz: 50
+
+pulse:                   # defaults for every servo; a servo entry may override any of these
+  min_us: 500            # pulse at one end of the 270 deg travel
+  max_us: 2500           # pulse at the other end
+  range_deg: 270
+  torque_kgcm: null      # servo's rated torque (datasheet, at your voltage); set it to
+                         # get warnings when a pose needs more than torque_warn_fraction
+
+max_speed_dps: 30        # slew limit, deg/s at the joint; ramps every move (0 = jump)
+rate_hz: 50
+
+safety:                  # needs numpy; uses urdf/bot.urdf + meshes (arm_model.py)
+  collision_check: true  # refuse moves whose ramp would hit the chassis, wheels, gate,
+                         # the arm itself, or go deeper than dig_depth below the ground
+  dig_depth: 0.05        # m the arm may reach below the wheel bottoms (digging)
+  height_warn: 0.75      # m above the ground; warning only
+  torque_warn_fraction: 0.7
+
+servos:                  # joint name: PWM channel (pin index on the ESP32 / PCA9685 channel)
+  arm_yaw:      {channel: 0, direction: 1, min_deg: -135, max_deg: 135}
+  arm_shoulder: {channel: 1, direction: 1, min_deg: -135, max_deg: 135}
+  arm_elbow:    {channel: 2, direction: 1, min_deg: -135, max_deg: 135}
+  arm_wrist:    {channel: 3, direction: 1, min_deg: -135, max_deg: 135}
+  # Signs (URDF): yaw + turns the arm from the right side towards the front;
+  # shoulder + lifts; elbow + folds down; wrist + tips the collector up.
+  # collision_check covers the chassis; narrow min_deg/max_deg if you want more.
+
+poses:                   # joint degrees; missing joints keep their current angle
+  # Holding torques below are from the CAD masses (likely too heavy, see README).
+  zero:  {arm_yaw: 0, arm_shoulder: 0, arm_elbow: 0, arm_wrist: 0}     # straight out right; shoulder ~178 kg*cm
+  front: {arm_yaw: 90, arm_shoulder: 0, arm_elbow: 0, arm_wrist: 0}    # straight out forward; same torque
+  stow:  {arm_yaw: 90, arm_shoulder: 90, arm_elbow: 120, arm_wrist: -105}
+         # folded, facing forward: 0.46 m tall, ~43 kg*cm shoulder/elbow, 3.7 cm
+         # between collector and arm_3; for driving
+  # Dig cycle (collector tilt = shoulder - elbow + wrist; + = teeth up). The
+  # wrist's +-135 cannot keep the collector upright over the hopper, so it dumps
+  # over the shoulder like a backhoe: carried tipped back (load on the back
+  # wall), then rolled past upside down above the hopper. Tilt stays 0..105 deg
+  # from curl to lift, so nothing spills on the way.
+  dig:   {arm_yaw: 90, arm_shoulder: -14, arm_elbow: 106, arm_wrist: 110}
+         # collector 0.39..0.48 m ahead, FLOOR FLAT 15 mm BELOW GRADE, back wall
+         # 49 mm above it. The collector passes through the ground (sim bitmask;
+         # on the real robot: loose sand), the material does not: drive forward
+         # and it slides over the ground into the tray. Sim bench, 32 x 5 cm cube
+         # pile, 0.2 m push: 8-12 cubes in, 10 still in at carry, 8 in the hopper.
+         # (Floor ON grade, the material met the floor's edge and was pushed.)
+  curl:  {arm_yaw: 90, arm_shoulder: -14, arm_elbow: 106, arm_wrist: 135}
+         # wrist up, in place: the floor comes up UNDER the load (teeth up 15 deg)
+  raise: {arm_yaw: 90, arm_shoulder: 0, arm_elbow: 106, arm_wrist: 135}
+         # out of the pile, teeth up 29 deg; then carry
+  tuck:  {arm_yaw: 120, arm_shoulder: 90, arm_elbow: 135, arm_wrist: -60}
+         # for DRIVING: folded and turned in, every arm point within y -0.253 m of the
+         # centreline (the chassis is +-0.26), 0.43 m ahead, 0.46 m tall, ~36 kg*cm.
+         # In stow/carry the arm sticks out 0.10 m past the right wheels: Nav2 could not
+         # find a way through a dense boulder field with that (sim, 2026-12-20).
+         # Clear paths: tuck <-> carry, tuck <-> lift, tuck -> stow (not stow -> tuck).
+  carry: {arm_yaw: 90, arm_shoulder: 90, arm_elbow: 135, arm_wrist: 120}
+         # raised ~0.36 m in front, tipped back 75 deg; ~46 kg*cm
+  lift:  {arm_yaw: 20, arm_shoulder: 105, arm_elbow: -70, arm_wrist: -85}
+         # over the hopper, teeth straight up; ~84 kg*cm
+  pour:  {arm_yaw: 20, arm_shoulder: 105, arm_elbow: -70, arm_wrist: 5}
+         # same, collector rolled upside down: the load drops into the hopper
+  # Add your own with `arm_cli.py save-pose <name>` (goes to calibration.yaml).

@@ -63,6 +63,28 @@ ros2 launch cac_rover sensor_mapping.launch.py                     # lidar + cam
 Run RViz on a laptop with the same `ROS_DOMAIN_ID`, not on the Jetson
 (`config/rover_nav.rviz`).
 
+### The 4-servo arm (`arm:=servo`)
+
+The rebuilt robot (BOT_URDF): four 270 deg PWM servos (`arm_yaw`, `arm_shoulder`, `arm_elbow`,
+`arm_wrist`) driven by the package in `bot_arm/` (its README: wiring, zeroing, trims, poses).
+`jetson_setup.sh` links `bot_arm/` into `~/cac_ws/src` and builds it with `cac_rover`.
+
+```bash
+# the arm alone, on the bench (slider panel, RViz): zero and trim it first
+ros2 launch bot_arm arm.launch.py backend:=serial port:=/dev/ttyUSB1
+# bring-up with the arm: servo URDF, Nav2's servo footprint, the arm driver (servos limp until commanded)
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... arm:=servo arm_backend:=serial arm_port:=/dev/ttyUSB1
+# the digging mission: find the pile, dig (3 curls a stop), carry, unload
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... arm:=servo arm_backend:=serial \
+    arm_port:=/dev/ttyUSB1 mission:=true
+```
+
+`arm:=false` (the default) keeps the wheels-only mission. Not on the robot yet: the hopper
+**gate** has no servo, so the mission's gate commands reach nothing; the poses come from the
+CAD and the sim, not from the real arm. Try every pose with `bot_arm`'s `arm_cli.py` before a
+mission. This was tested in Gazebo (`cac_sim autonomy.launch.py arm:=servo`) and the launch
+was bench-checked without hardware; it has not run on the robot.
+
 ### Start on boot
 
 A systemd service, `cac_rover`, starts the stack whenever the Jetson powers on. Install it once:
