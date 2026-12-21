@@ -1,8 +1,8 @@
 # cac_rover
 
 The code that runs **on the rover**: cac_bot driven by a **Jetson Orin Nano** (JetPack 7.2+, Ubuntu
-24.04, **ROS 2 Jazzy**, the same ROS as the sim; JetPack 6 / Ubuntu 22.04 / Humble still works). It covers the drive link to the team's ESP32, the RPLidar and
-RealSense drivers, RTAB-Map, Nav2, and the full-autonomy stack (marker localizer, crater
+24.04, **ROS 2 Jazzy**, the same ROS as the sim; JetPack 6 / Ubuntu 22.04 / Humble still works). It covers the drive link to the team's ESP32, the
+RealSense driver (and the RPLidar's, now only a wall-masked backup: see "The wall rule and the lidar switch"), RTAB-Map, Nav2, and the full-autonomy stack (marker localizer, crater
 detector, keep-out band, mission).
 
 It is exported from the simulation repo `cac_sim` (Jazzy + Gazebo), where all of this is
@@ -48,7 +48,7 @@ source ~/cac_ws/install/setup.bash                # add to ~/.bashrc
 
 ```bash
 # 1. bring-up: sensors, ESP32 bridge, RTAB-Map, Nav2, localizer, craters. Drive with teleop.
-ros2 launch cac_rover rover_autonomy.launch.py camera_height:=0.60 camera_pitch_deg:=15 lidar_height:=0.70
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=0.60 camera_pitch_deg:=15
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
 ros2 topic echo /localization/status       # "initialized": true once the start-zone tags agree
 
@@ -60,8 +60,9 @@ ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... mission:=true 
 ros2 topic pub --once /estop std_msgs/msg/Bool '{data: true}'
 
 # lower-level launches
-ros2 launch cac_rover rover_real.launch.py                         # lidar + bridge + slam_toolbox
-ros2 launch cac_rover rover_real.launch.py mapping:=rtabmap lidar_tilt_deg:=0 odom_source:=icp nav:=true
+ros2 launch cac_rover rover_real.launch.py                         # lidar (full) + bridge + slam_toolbox
+ros2 launch cac_rover rover_real.launch.py mapping:=rtabmap lidar:=off nav:=true      # camera only
+ros2 launch cac_rover rover_real.launch.py mapping:=rtabmap lidar_tilt_deg:=0 odom_source:=icp nav:=true   # old lidar setup
 ros2 launch cac_rover bridge_test.launch.py                        # bridge vs a fake board, no hardware
 ros2 launch cac_rover sensor_mapping.launch.py                     # lidar + camera mapping bench
 ```
@@ -149,13 +150,17 @@ stop the service before you run `ros2 launch` yourself.
 
 | argument | default | what |
 |---|---|---|
-| `camera_height`, `camera_pitch_deg`, `lidar_height` | sim mast (0.60 m, 15 deg, 0.70 m) | **measure them.** The localizer rejects tag fixes when the camera height is more than 0.12 m off. |
+| `camera_height`, `camera_pitch_deg` | sim mast (0.60 m, 15 deg) | **measure them.** The localizer rejects tag fixes when the camera height is more than 0.12 m off. (`lidar_height` too, only with `lidar:=full`.) |
+| `lidar` | assist | **the lidar switch.** `assist`: the camera does everything, the wall-masked lidar only backs up the slip check (unplugged or stale: ignored). `off`: no RPLidar. `full`: the old lidar setup (needed for `odom_source:=icp`; uses the walls). `true` = full, `false` = off |
+| `wall_mask`, `wall_margin` | true, 0.30 | every depth consumer reads `/masked/depth`: nothing on, past or within 0.30 m of a wall |
+| `tag_layout` | wall | where the start-zone tags are: see "On the day" |
+| `time_limit` | 600 | s of run: **600 in the prelims, 900 in the final**. The mission plans to finish 20 s early |
+| `cycles` | 20 | cap on dig-carry-dump cycles; 20 = as many as the time allows. `cycles:=1` for a first test |
 | `swap_sides`, `invert_left`, `invert_right` | true, false, false | wheel wiring; check with the wheels off the ground |
-| `lidar_yaw_deg` | 0 | 180 if forward driving shows as backward `/odom_icp` |
-| `lidar_tilt_deg` | 0 | the real lidar is level |
+| `lidar_yaw_deg`, `lidar_tilt_deg` | 0, 0 | lidar fitted only: 180 if forward driving shows as backward `/odom_icp`; the real lidar is level |
 | `pwm_limit` | 80 | max pwm of 255 sent to the ESP32 |
 | `max_wheel_speed` | 0.419 | wheel m/s at pwm 255: 50 rpm x 0.160 m wheel, computed, not measured |
-| `odom_source` | icp | lidar odometry. The v1 drive sketch has no encoders; with the v2 board, `wheel` (EKF of encoders + gyro) becomes an option, untested |
+| `odom_source` | wheel | EKF of the v2 board's encoders + the D435i gyro (heading from the gyro alone). `icp` = lidar odometry, needs `lidar:=full`; `visual` = RTAB-Map's own, lost track on the real floor once (2026-12-01) |
 | `encoders`, `ticks_per_rev` | true, 1440 | the v2 drive board's `ENC` lines drive `/odom` while they arrive (dead reckoning from the commands without them, as with v1). `ticks_per_rev` = counts per WHEEL turn, x4: `calibrate.py drive` measures it |
 | `database_path` | `~/.ros/real_rover.db` | **RTAB-Map deletes it at every start** |
 | `power_log` | auto | energy log via `tegrastats`, saved to `~/cac_runs/power_*.csv` with Wh |
@@ -182,9 +187,70 @@ Everything else comes from the printed zone sizes:
 
 The launch prints the resulting layout. It refuses a berm outside the arena.
 It warns when the berm is not in the bottom-left corner, which usually means
-X and Y were swapped or Y was measured up instead of down. The start-zone tags
-are placed from the same corner: tag 0 on the west wall, 1.00 m down from it;
-tag 1 1.00 m right and 1.95 m down.
+X and Y were swapped or Y was measured up instead of down.
+
+**Tags: only on the start zone's walls** (organisers, 2026-12-21: markers "strictly
+restricted to the wall attached to the Starting Zone", and nothing on a marker's back).
+Measured from the same top-left corner, plate top 0.45 m up (`tag_top:=`):
+
+| `tag_layout` | tag 0 | tag 1 |
+|---|---|---|
+| `wall` (default) | west wall, 1.00 m down, facing east | north wall, 1.00 m right, facing south |
+| `west2` | west wall, 0.50 m down | west wall, 1.50 m down |
+| `west` | west wall, 1.00 m down | (none) |
+
+The old stand at the zone's south edge (`legacy`) is no longer allowed.
+Put the rover near the **middle** of the start zone, about 0.7 m from both walls: it turns in
+place to find the tags before it knows where it is.
+
+**Time:** prelims are a 10 min run (`time_limit:=600`, the default), the final a 15 min run
+(`time_limit:=900`). `cycles` defaults to 20, i.e. as many as fit: after the first cycle, another
+starts only if the mean measured cycle + 25 s still fits before `time_limit` - 20 s (sim,
+drive-only: cycles take 75-185 s, so 2-4 in the prelims). Everything stops at the buzzer
+except a dump already under way, and so does the mission: at `time_limit` it cancels the Nav2
+goal and stops the wheels, unless it is unloading at the berm (then it finishes that first).
+
+## The wall rule and the lidar switch
+
+"Walls cannot be used for mapping, autonomous navigation, or collision avoidance, and teams
+shall not use the arena walls for sensing", and the team must prove it at inspection. A
+level 360 deg lidar in a 9 x 5 m walled arena sees mostly wall, and ICP odometry locks onto
+it, so nothing depends on the lidar any more. What replaced each of its jobs:
+
+| job | with the lidar | now |
+|---|---|---|
+| odometry | ICP on the scan (walls) | wheel encoders + gyro (EKF); RTAB-Map's visual loop closures correct drift |
+| map | depth + scan lines | depth only (as the sim always was) |
+| stuck / slip check | scans 2 s apart vs wheels | camera features 2 s apart vs wheels; the lidar, wall-masked, only when the camera has judged nothing for 3 s |
+
+**Proof for the judges:** `scripts/depth_wall_mask.py` sits between the camera and every
+depth consumer (RTAB-Map's grid and its visual features, Nav2, the crater detector, the pile
+finder, the slip check). Each depth pixel is put in the arena frame (from the start-zone tags)
+and dropped if it lies on, past or within 0.30 m of a wall line (the margin covers the tag
+anchor's error; 0.15 m let a strip of wall through in the sim); before the first tag fix no
+depth is published at all. `ros2 topic echo /wall_mask/status` shows the frames masked. The
+arena edge the planner keeps off is drawn from the arena size (`arena_keepout.py`), never
+sensed. Sim check (2026-12-21, drive-only, 0.30 m margin, 3 runs): the final RTAB-Map grids
+had no occupied cell on, past or within 0.15 m of a wall line in 8 of 10 runs, and 4 and 7
+in the other two (the tag anchor's error moves the masked band). The old lidar setup on the
+same arenas: 41 and 58 such cells.
+
+**The lidar switch** (`lidar:=`, one argument, rover_autonomy default `assist`):
+
+| `lidar:=` | driver | map | odometry | slip check |
+|---|---|---|---|---|
+| `off` | not started | depth | wheel + gyro | camera |
+| `assist` | runs | depth (scan NOT used) | wheel + gyro | camera first; wall-masked scan as backup |
+| `full` | runs | depth + scan | `icp` allowed | raw scan (walls included: not for the competition) |
+
+In `assist` the lidar can't hurt: points within `wall_margin` of a wall are dropped (no scan
+at all before the tag fix), it is only asked when the camera has said nothing for 3 s, and an
+unplugged or stale lidar (no scan for 1 s) is ignored. `/safety/status` shows it:
+`"lidar": "ok" | "stale" | "absent" | "no_anchor" | "off"`, `"slip_source": "camera" | "scan" |
+null`, and per-detector counts under `"detectors"`. With the walls masked, the lidar sees only
+boulders and rocks: under ~40 points (e.g. nothing nearby) it judges nothing. Bench test
+(2026-12-21, faked wheels + scan, no camera): the scan check followed the wheels to 1 cm,
+flagged a slip within 4 s, and once the scan was cut it dropped out within 2 s.
 
 ## What was optimised for the Jetson
 

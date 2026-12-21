@@ -46,7 +46,7 @@ ls -l /dev/rplidar /dev/rover_mcu             # the udev names
 ls /dev/ttyUSB*                               # find the servo ESP32: it has NO fixed name yet
 ```
 
-**Pass:** the build finishes for both packages, and the lidar and drive ESP32 show up under
+**Pass:** the build finishes for both packages, and the drive ESP32 (and the lidar, if fitted) show up under
 their fixed names. Note which `/dev/ttyUSB*` the servo ESP32 gets; unplug it and plug it
 back to be sure. Pass that as `arm_port:=`.
 
@@ -91,16 +91,19 @@ reads to place its dig stop). Commit that file.
 
 ## Stage 4: sensors and the map, driving by hand
 
-Measure the mounts first: camera height and pitch, lidar height (ground to sensor origin).
-Put the two start-zone tags in place (README "Arguments that must match the robot").
+Measure the mounts first: camera height and pitch. The lidar is only a backup by default (README "The
+wall rule and the lidar switch"); with `lidar:=full` also measure its height.
+Put the two start-zone tags **on the start zone's walls** (README "On the day": tag 0 west
+wall, tag 1 north wall), and park the rover near the middle of the zone.
 
 ```bash
-ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... camera_pitch_deg:=... lidar_height:=...
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... camera_pitch_deg:=...
 python3 scripts/preflight.py                  # PASS / WARN / FAIL; exit 1 on any FAIL
 python3 scripts/calibrate.py mounts           # parked facing the tags: camera height / pitch
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
 ros2 topic echo /localization/status          # "initialized": true once the tags agree
 ros2 topic echo /crater/status
+ros2 topic echo /wall_mask/status             # "anchored": true after the tag fix, frames_out climbing
 ```
 
 Drive a slow loop through the arena by hand and watch RViz.
@@ -113,6 +116,15 @@ Drive a slow loop through the arena by hand and watch RViz.
   cells on open ground**, especially 3-4 m ahead of the camera. Note where any are: the map's
   noise filter was tuned on the sim's camera;
 - craters show in the costmap; flat sand does not;
+- **the walls never show up** in `/map` or the costmaps, even when the camera looks straight at
+  one from 1 m; `/wall_mask/status` says `anchored` and `masked_fraction` rises when it does.
+  Before the tag fix `/masked/depth` publishes nothing (that is intended);
+- `/safety/status` `motion_source` is `auto` (lidar:=assist) or `camera` (lidar:=off); while
+  driving straight, `slip_source` is mostly `camera` and `scan_m` (what it saw move) stays
+  close to `wheel_m`. If `slip_source` is mostly `scan` or `null`, the floor has too little
+  texture for the camera: say so, and send `detectors` (frames / judged / no_fit counts);
+- with lidar:=assist, `"lidar": "ok"` after the tag fix (`no_anchor` before it). Unplug the
+  lidar while parked: within a second or two it reads `stale` and nothing else changes;
 - no "map jump" in `/safety/status` after a full loop. If the map stops closing loops at all
   (no loop closures in `/rtabmap/info` after driving past the same place), say so: the odometry
   variance was tightened to reject false ones and real wheel slip may need it looser.
@@ -120,7 +132,7 @@ Drive a slow loop through the arena by hand and watch RViz.
 ## Stage 5: calibrate the drive, wheels on the ground
 
 ```bash
-python3 scripts/calibrate.py direction --yes        # 0.3 m and back: wheels, lidar mount, turn sign
+python3 scripts/calibrate.py direction --yes        # 0.3 m and back: wheels, turn sign (lidar mount with lidar:=full)
 python3 scripts/calibrate.py drive --dist 3 --yes   # max_wheel_speed (--tape to type in a taped distance)
 python3 scripts/calibrate.py spin --yes             # track_scale
 ```
