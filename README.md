@@ -36,6 +36,9 @@ source ~/cac_ws/install/setup.bash                # add to ~/.bashrc
   also runs `jetson_clocks`, which pins every clock at its maximum, so use it for benchmarking only.
 - **Ports.** The udev rules create `/dev/rplidar` (CP2102) and `/dev/rover_mcu` (CH340/CH9102).
   If the ESP32 is also a CP2102, pass `mcu_port:=/dev/serial/by-id/...` instead.
+- **Drive firmware.** `firmware/motor_esp32_v2/motor_esp32_v2.ino` is the team's drive ESP32
+  sketch (v2 board, with encoders), kept here unchanged; `rover_bridge.py` (`mcu_protocol:=drive`)
+  is its host side. Flash it with arduino-esp32 core 3.x, board "ESP32 Dev Module".
 - **OpenCV.** If the system OpenCV has `cv2.aruco` (JetPack 6 ships 4.8) it is kept. Otherwise
   the setup installs Ubuntu's `python3-opencv` (24.04: 4.6, which has aruco).
 - **YOLO / torch.** The CUDA torch wheels are per JetPack: 7.2 is CUDA 13 + Python 3.12, so
