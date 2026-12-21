@@ -9,6 +9,9 @@ It is exported from the simulation repo `cac_sim` (Jazzy + Gazebo), where all of
 developed and tested. Nothing here needs Gazebo. `tools/sync_from_cac_sim.sh` refreshes this
 repo from a `~/cac_sim` checkout.
 
+**Testing on the robot: [TESTING.md](TESTING.md)**, stage by stage, from a laptop with no
+hardware to the full mission with the arm.
+
 ## Setup on the Jetson (once)
 
 **Flash JetPack 7.2 or later** (Jetson Linux R39, Ubuntu 24.04). The Orin Nano dev kit has no SD
