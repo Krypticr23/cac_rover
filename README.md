@@ -85,6 +85,26 @@ CAD and the sim, not from the real arm. Try every pose with `bot_arm`'s `arm_cli
 mission. This was tested in Gazebo (`cac_sim autonomy.launch.py arm:=servo`) and the launch
 was bench-checked without hardware; it has not run on the robot.
 
+Arm arguments of `rover_autonomy.launch.py`: `arm_backend` (none / serial / pca9685; empty =
+`bot_arm/config/servos.yaml`), `arm_port` (the servo ESP32; it has no udev name yet, so check
+which `/dev/ttyUSB*` it gets), `arm_start_pose` (empty = limp until the first command),
+`arm_gui`, `scoops` (per cycle, default 2), `curls` (dig-curl-dump repeats per stop, default 3).
+
+### Autonomy changes in this branch (from the cac_sim servo test suites)
+
+These apply with or without the arm:
+
+- **RTAB-Map `odom_linear_variance` 1e-4** (was 1e-3, `launch/rtabmap.launch.py`): false loop
+  closures (map jumps of 0.97 m and 3.07 m in the sim) are now rejected. Real wheels slip more
+  than the sim's, so watch `/rtabmap/info` for real loop closures being refused too.
+- **Grid noise filter** (`Grid/NoiseFilteringRadius` 0.1 m, `MinNeighbors` 8): drops the scattered
+  false obstacles the depth camera makes 3.4-4 m out, which had closed a slalom corridor.
+- **Mission** (`scripts/autonomous_mission.py`): the carry plans over mapped ground first; the berm
+  approach tries other spots (west, east, up to 0.4 m off the lane) when a mapped obstacle
+  touches it; pile look-outs get two tries; mapping and the crater detector pause for each
+  dig (`/crater/pause`, `scripts/crater_detector.py`).
+- **Nav2**, servo robot only: RPP's collision look-ahead 1.0 s (`launch/nav.launch.py`).
+
 ### Start on boot
 
 A systemd service, `cac_rover`, starts the stack whenever the Jetson powers on. Install it once:
@@ -178,6 +198,8 @@ tag 1 1.00 m right and 1.95 m down.
 
 Bench-tested on Humble in a container, and the launch files on Jazzy (Ubuntu 24.04, x86 laptop),
 against `fake_rover_base.py --protocol drive`, which plays the
-team ESP32 sketch, with no sensors. **Nothing has run on the Jetson or the real sensors yet.**
+team ESP32 sketch, with no sensors. `arm:=servo` was bench-launched on Jazzy with
+`arm_backend:=none` (2026-12-21). **Nothing has run on the Jetson, the real sensors or the real
+arm yet.**
 See cac_sim's README, "Real rover: the autonomy stack", for the details and the checks to do
 before the wheels go on the ground.

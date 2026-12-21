@@ -30,9 +30,21 @@ collector up.
 |---|---|---|
 | `zero` | 0, 0, 0, 0 | straight out right; shoulder holds ~178 kg·cm |
 | `front` | 90, 0, 0, 0 | straight out forward; same torque |
-| `stow` | 90, 90, 120, −105 | folded, facing forward, 0.46 m tall, ~43 kg·cm; for driving |
+| `stow` | 90, 90, 120, −105 | folded, facing forward, 0.46 m tall, ~43 kg·cm |
+| `tuck` | 120, 90, 135, −60 | **for driving**: every arm point inside y −0.253 m (the chassis is ±0.26), 0.43 m ahead, 0.46 m tall, ~36 kg·cm |
+| `dig` | 90, −14, 106, 110 | collector 0.39–0.48 m ahead, floor flat 15 mm below grade; drive forward into the pile |
+| `curl` | 90, −14, 106, 135 | wrist up in place: the floor comes up under the load |
+| `raise` | 90, 0, 106, 135 | out of the pile, teeth up 29° |
+| `carry` | 90, 90, 135, 120 | raised ~0.36 m in front, tipped back 75°; ~46 kg·cm |
+| `lift` | 20, 105, −70, −85 | over the hopper, teeth straight up; ~84 kg·cm |
+| `pour` | 20, 105, −70, 5 | collector rolled upside down: the load drops into the hopper |
 
-Torques come from the CAD masses (see "Masses").
+Torques come from the CAD masses (see "Masses"). The dig cycle (`dig` → `curl` → `raise` →
+`carry` → `lift` → `pour` → `lift` → `carry`) dumps over the shoulder like a backhoe,
+because the wrist's ±135° cannot keep the collector upright over the hopper. Safe routes
+between poses: `tuck` ↔ `carry`, `tuck` ↔ `lift`, `tuck` → `stow` (not `stow` → `tuck`);
+leave `stow` through `lift`. The dig poses were set in the Gazebo sim, not on the real arm:
+**check each one with `arm_cli.py check <pose>` and then slowly on the robot** before a mission.
 
 ## Build and run
 ```bash
@@ -61,6 +73,24 @@ ros2 run bot_arm arm_cli.py check shoulder 30 elbow 60
 ```
 From other code: publish `sensor_msgs/JointState` (radians) on `/arm/command`,
 or a pose name (`std_msgs/String`) on `/arm/pose`.
+
+## On the rover and in the sim
+
+The driver is the same everywhere; only the backend and who publishes the robot model change.
+
+| Where | Launch | Backend | Robot model |
+|---|---|---|---|
+| Bench, arm alone | `ros2 launch bot_arm arm.launch.py backend:=serial port:=...` | serial / pca9685 / none | this package's `urdf/bot.urdf` (own robot_state_publisher) |
+| Real rover | `ros2 launch cac_rover rover_autonomy.launch.py arm:=servo arm_backend:=serial arm_port:=...` | from `arm_backend` | cac_rover's `cac_bot arm:=servo`; this launch runs with `rsp:=false` |
+| Gazebo | `ros2 launch cac_sim autonomy.launch.py arm:=servo` | gazebo (`sim:=true`) | cac_sim's; joint angles go to the gz position controllers |
+
+`rsp:=false` leaves out this package's robot_state_publisher, so the whole robot's launch
+can publish the model; the driver's `/joint_states` (the commanded angles) moves the arm
+joints in it. The autonomous mission (`autonomous_mission.py --arm servo`) sends pose names
+on `/arm/pose`, reads `/arm/status`, and works out the collector's reach and lane offset from
+`arm_model.py` and the poses here, so a pose changed in `calibration.yaml` moves the mission's
+dig stop with it. In the `cac_rover` repo this package is the folder `bot_arm/`;
+`jetson_setup.sh` links it into `~/cac_ws/src` and builds it.
 
 ## Zeroing the real arm (do it once per servo, and again after a horn is re-fitted)
 1. **Horns off.** Power the servos and run `arm.launch.py backend:=... start_pose:=zero`.
