@@ -49,7 +49,7 @@ static const bool ENC_PULLUP = true;          // internal pull-up (open-collecto
 
 // ---------------------------------------------------------------- per-wheel direction fixes (no re-wiring needed)
 static const bool INV[4] = { false, false, false, false };       // motor: reverse the DIR meaning of this wheel
-static const bool ENC_INV[4] = { false, false, false, false };   // encoder: reverse the counting sign of this wheel (forward must be +)
+static const bool ENC_INV[4] = { false, false, false, true };   // encoder: reverse the counting sign of this wheel (forward must be +)
 
 static const int CH_STEER = 0, CH_THROTTLE = 1, CH5 = 4, OVERRIDE = 1500;
 static const uint32_t BAUD = 115200, IBUS_TIMEOUT = 300, HOST_TIMEOUT = 300, RC_PERIOD_MS = 50;
