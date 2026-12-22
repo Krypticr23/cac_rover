@@ -156,7 +156,9 @@ stop the service before you run `ros2 launch` yourself.
 | `tag_layout` | wall | where the start-zone tags are: see "On the day" |
 | `time_limit` | 600 | s of run: **600 in the prelims, 900 in the final**. The mission plans to finish 20 s early |
 | `cycles` | 20 | cap on dig-carry-dump cycles; 20 = as many as the time allows. `cycles:=1` for a first test |
-| `swap_sides`, `invert_left`, `invert_right` | true, false, false | wheel wiring; check with the wheels off the ground |
+| `swap_sides`, `invert_left`, `invert_right` | true, true, true | wheel wiring; check with the wheels off the ground |
+| `ignore_encoders` | FL | broken encoders left out of their side's mean; empty once repaired |
+| `odom_source` | wheel | `mixed` also fuses visual odometry's forward speed into the EKF |
 | `lidar_yaw_deg`, `lidar_tilt_deg` | 0, 0 | lidar fitted only: 180 if forward driving shows as backward `/odom_icp`; the real lidar is level |
 | `pwm_limit` | 80 | max pwm of 255 sent to the ESP32 |
 | `max_wheel_speed` | 0.419 | wheel m/s at pwm 255: 50 rpm x 0.160 m wheel, computed, not measured |

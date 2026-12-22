@@ -139,9 +139,12 @@ python3 scripts/calibrate.py spin --yes             # track_scale
 
 Each prints the launch argument to change. Restart with them before stage 6.
 
-With the v2 drive board, first check `ros2 topic echo /rover/status`: it must say `ENC live`,
-and all four counts (FL FR RL RR) must count UP when the wheels drive forward. Fix a wheel
-that counts down in the sketch's `ENC_INV`, so that positive pwm counts up. Then
+With the v2 drive board, first check `ros2 topic echo /rover/status`: it must say `ENC live`.
+The counts shown (FL FR RL RR) are the board's raw ones, and each must count UP on a positive
+pwm. With the default `invert_left` / `invert_right` true, driving forward sends a negative
+pwm, so all four must count DOWN when the rover drives forward. Fix a wheel that goes the other
+way in the sketch's `ENC_INV`. To check by hand before launching (motors unpowered), run
+`python3 scripts/encoder_gui.py`, turn one wheel at a time, then close the window. Then
 `calibrate.py drive` prints **two** numbers, `ticks_per_rev` and `max_wheel_speed`; pass both.
 
 ## Stage 6: the mission without the arm
