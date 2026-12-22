@@ -43,7 +43,7 @@ Defaults (2026-12-21): the camera does the work, the lidar only backs it up
 from the v2 board's encoders + the D435i gyro (odom_source wheel), the map
 from the wall-masked depth, the slip check from the camera with the
 wall-masked scan as a backup when the camera judges nothing. A missing or
-stale lidar is ignored. swap_sides true (the real wiring), profile jetson.
+stale lidar is ignored. swap_sides false + both inverts (the real wiring), profile jetson.
 THE SWITCH:  lidar:=off   no lidar at all
              lidar:=assist (default) as above
              lidar:=full  the 2026-11-29 bring-up setup (odom_source:=icp possible)
@@ -204,7 +204,7 @@ def generate_launch_description():
         arg('lidar_port', default_value='/dev/rplidar'),
         arg('lidar_baud', default_value='256000', description='A2M12'),
         arg('mcu_port', default_value='/dev/rover_mcu'),
-        arg('swap_sides', default_value='true', description='the real wiring (2026-11-29)'),
+        arg('swap_sides', default_value='false', description='false with both inverts: only forward/backward flips, turns stay as they were'),
         arg('invert_left', default_value='true', description='rover drove backwards when told forwards (2026-12-21)'),
         arg('invert_right', default_value='true', description='rover drove backwards when told forwards (2026-12-21)'),
         arg('pwm_limit', default_value='80', description='max |pwm| of 255; keep it low at first'),
