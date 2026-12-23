@@ -253,6 +253,7 @@ def launch_setup(context):
                 'lidar_input': 'scan',
                 'lidar_range_max': a['lidar_range_max'],
                 'database_path': a['database_path'],
+                'max_ground_height': '0.12',       # as obstacle_stop.py's min_height
                 'rgb_topic': CAM + '/color/image_raw',
                 'depth_topic': depth_topic,
                 'camera_info_topic': CAM + '/color/camera_info',
@@ -282,6 +283,7 @@ def launch_setup(context):
                            'visual': '/odom_visual'}[a['odom_source']],
             'yolo': 'true' if on('yolo') else 'false',
             'body': a['body'],
+            'obstacle_stop': a['obstacle_stop'],
         }))
 
     if on('yolo'):
@@ -312,7 +314,7 @@ def launch_setup(context):
 # Wheel radius and track (wheel centre to centre), m, per urdf/<model>.urdf.xacro;
 # rover_bridge.py turns /cmd_vel into wheel speeds and ticks into odometry with them.
 # measured sensor mounts, urdf/cac_bot.urdf.xacro (empty = the sim's mast)
-MOUNT_ARGS = ('camera_height', 'camera_pitch_deg', 'lidar_height', 'arm',
+MOUNT_ARGS = ('camera_height', 'camera_pitch_deg', 'camera_roll_deg', 'lidar_height', 'arm',
               'rear_camera_x', 'rear_camera_y', 'rear_camera_height', 'rear_camera_pitch_deg')
 
 DRIVE = {
@@ -353,13 +355,12 @@ def generate_launch_description():
         arg('track_scale', default_value='1.9',
             description='effective skid-steer track / wheel track, measured on tiles 2026-12-23; '
                         'redo it on sand: calibrate.py spin'),
-        arg('body', default_value='0.25,-0.33,0.30,-0.30',
+        arg('body', default_value='0.28,-0.28,0.385,-0.385',
             description="the real robot's OUTER outline, 'front,rear,left,right' m from base_footprint "
                         "(the wheel centre; rear and right negative), wheels, battery box and arm "
-                        "bracket included: Nav2's footprint. Default: estimated from photos "
-                        "2026-12-21, rounded UP: front = the chute end (flaps at the back), battery "
-                        "box on the left, arm bracket front-right; frame 0.40 x 0.30, axles ~0.03 m "
-                        "ahead of its centre. Tape-measure it"),
+                        "bracket included: Nav2's footprint. Default: taped 2026-12-23 "
+                        "(0.51 long x 0.72 wide, over the wheels) + 5 cm tolerance; tape it again if the "
+                        "arm or anything else sticks out further"),
         arg('encoders', default_value='true',
             description='false: odometry dead-reckoned from commands. mcu_protocol:=drive uses the v2 '
                         "board's ENC lines while they arrive and dead-reckons without them"),
@@ -378,6 +379,7 @@ def generate_launch_description():
             description='lidar pitch, deg down; empty = 0 for slam_toolbox, 17 for rtabmap'),
         arg('camera_height', default_value='0.61', description='cac_bot: camera above ground, m (measured 2026-12-23)'),
         arg('camera_pitch_deg', default_value='14', description='cac_bot: camera pitch, deg down (measured 2026-12-23)'),
+        arg('camera_roll_deg', default_value='2.9', description='cac_bot: camera roll, deg, + = right side down (floor plane, 2026-12-23)'),
         arg('lidar_height', default_value='', description='cac_bot: lidar above ground, m (empty: sim 0.70)'),
         arg('rear_camera', default_value='',
             description='rear USB webcam device (/dev/v4l/by-id/...-video-index0); empty = none'),
@@ -398,6 +400,8 @@ def generate_launch_description():
         arg('odom_source', default_value='wheel',
             description='rtabmap odometry: wheel (EKF wheel+gyro), mixed (that plus visual speed), icp (lidar; best without encoders) or visual'),
         arg('nav', default_value='false', description='Nav2 + STVL (needs mapping:=rtabmap)'),
+        arg('obstacle_stop', default_value='true',
+            description='nav:=true: scripts/obstacle_stop.py checks every Nav2 command against the depth camera'),
         arg('yolo', default_value='false'),
         arg('yolo_python', default_value='~/cac_ws/yolo_venv/bin/python',
             description='python with ultralytics (and ROS via --system-site-packages)'),

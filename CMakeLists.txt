@@ -10,6 +10,7 @@ install(DIRECTORY launch urdf meshes scripts config DESTINATION share/${PROJECT_
 
 # `ros2 run cac_rover rover_bridge.py` and the launch files' Node(package='cac_rover', ...)
 install(PROGRAMS scripts/rover_bridge.py scripts/fake_rover_base.py scripts/nav_goal.py
+        scripts/obstacle_stop.py
         DESTINATION lib/${PROJECT_NAME})
 
 ament_package()

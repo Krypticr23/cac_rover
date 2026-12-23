@@ -58,6 +58,7 @@
        0.12 m, so these must match the real mount. -->
   <xacro:arg name="camera_height" default=""/>
   <xacro:arg name="camera_pitch_deg" default=""/>
+  <xacro:arg name="camera_roll_deg" default="0"/>   <!-- + = right side down -->
   <xacro:arg name="lidar_height" default=""/>
   <!-- Which end of the hopper the gate is in. "front" (default) is the CAD as
        drawn (main_Export_V3) and the team's frame (confirmed 2026-10-26 from a
@@ -787,7 +788,7 @@
     <parent link="mast_link"/>
     <child link="camera_link"/>
     <!-- lens on the box-front plane, centred on the post -->
-    <origin xyz="${mast_w/2} 0 ${cam_z}" rpy="0 ${cam_pitch} 0"/>
+    <origin xyz="${mast_w/2} 0 ${cam_z}" rpy="${radians(float('$(arg camera_roll_deg)'))} ${cam_pitch} 0"/>
   </joint>
 
   <link name="camera_optical_frame"/>

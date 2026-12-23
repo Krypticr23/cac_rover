@@ -776,6 +776,23 @@ class AutoLoader(L.Loader):
             self.set_allow_unknown(True)
         return self.nav_to_(x, y, yaw, timeout, tries, adjust, near=near, margin=margin)
 
+    def nav_pivot_x(self):
+        """How far ahead of base_footprint Nav2's steering point (pivot_link, its
+        robot_base_frame) is, from TF; the goal is sent as THAT frame's pose. Not
+        L.PIVOT_X: that is the stand-in's 0.30 unless L.use_model ran, and drive-only
+        never calls it. 2026-12-23, random 2: every drive-only goal went to Nav2 0.265 m
+        ahead of the pose clear_goal had checked, i.e. into the boulders' inflation at the
+        pile look-outs: 'no valid path found' 24 times, cost 253 at the goal."""
+        if getattr(self, '_nav_pivot_x', None) is None:
+            try:
+                t = self.tf.lookup_transform('base_footprint', 'pivot_link', Time()).transform
+                self._nav_pivot_x = float(t.translation.x)
+                self.get_logger().info(f'Nav2 steering point: pivot_link {self._nav_pivot_x:.3f} m '
+                                       f'ahead of base_footprint')
+            except TransformException:
+                return 0.035            # cac_bot.urdf.xacro pivot_x, until TF has it
+        return self._nav_pivot_x
+
     def nav_to_(self, x, y, yaw, timeout=150.0, tries=3, adjust=False, plan_fail_quits=False,
                 near=0.25, margin=None):
         """Nav2 to the base_footprint pose (x, y, yaw) in the arena. The goal is
@@ -808,7 +825,8 @@ class AutoLoader(L.Loader):
             except TransformException as e:
                 self.event('error', f'no arena -> map: {e}')
                 return False
-            px, py = x + L.PIVOT_X * math.cos(yaw), y + L.PIVOT_X * math.sin(yaw)
+            piv = self.nav_pivot_x()
+            px, py = x + piv * math.cos(yaw), y + piv * math.sin(yaw)
             q = M @ np.array([px, py, 0.0, 1.0])
             myaw = yaw + math.atan2(M[1, 0], M[0, 0])
             g = NavigateToPose.Goal()

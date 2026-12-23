@@ -82,9 +82,9 @@ CAM = '/camera/camera'      # realsense2_camera 4.5x, as rover_real.launch.py
 # rover_real.launch.py arguments this file passes through unchanged
 PASS = ('lidar_port', 'lidar_baud', 'mcu_port', 'swap_sides', 'invert_left', 'invert_right',
         'pwm_limit', 'max_wheel_speed', 'track_scale', 'lidar_yaw_deg', 'lidar_tilt_deg', 'camera_height',
-        'camera_pitch_deg', 'lidar_height', 'odom_source', 'profile', 'database_path',
+        'camera_pitch_deg', 'camera_roll_deg', 'lidar_height', 'odom_source', 'profile', 'database_path',
         'lidar_range_max', 'rviz', 'yolo', 'yolo_weights', 'yolo_rate', 'power_log', 'arm',
-        'encoders', 'ignore_encoders', 'enc_auto_drop', 'ticks_per_rev', 'body', 'lidar', 'wall_mask', 'wall_margin',
+        'encoders', 'ignore_encoders', 'enc_auto_drop', 'ticks_per_rev', 'body', 'obstacle_stop', 'lidar', 'wall_mask', 'wall_margin',
         'rear_camera', 'rear_camera_info_url', 'rear_camera_x', 'rear_camera_y', 'rear_camera_height',
         'rear_camera_pitch_deg')
 
@@ -234,6 +234,7 @@ def generate_launch_description():
             description='180 if forward driving shows as backward ICP odometry'),
         arg('camera_height', default_value='0.61', description='m above ground, measured 2026-12-23; re-MEASURE if the mount moves'),
         arg('camera_pitch_deg', default_value='14', description='deg down, measured 2026-12-23; re-MEASURE if the mount moves'),
+        arg('camera_roll_deg', default_value='2.9', description='deg, + = right side down, measured 2026-12-23'),
         arg('lidar_height', default_value='', description='m above ground; MEASURE (empty = sim 0.70)'),
         arg('rear_camera', default_value='',
             description='rear USB webcam, /dev/v4l/by-id/...-video-index0 (ls /dev/v4l/by-id); empty = none'),
@@ -277,9 +278,11 @@ def generate_launch_description():
         arg('arm_gui', default_value='false', description='arm:=servo: bot_arm slider panel (needs a display)'),
         arg('scoops', default_value='2', description='arm:=servo: scoops per cycle'),
         arg('curls', default_value='3', description='arm:=servo: dig-curl-dump repeats per dig stop'),
-        arg('body', default_value='0.25,-0.33,0.30,-0.30',
+        arg('body', default_value='0.28,-0.28,0.385,-0.385',
             description="the robot's OUTER outline 'front,rear,left,right' m from base_footprint "
                         "(rear, right negative): Nav2's footprint and the mission's body checks"),
+        arg('obstacle_stop', default_value='true',
+            description='Nav2 driving only (not digging): stop before anything the depth camera saw'),
         arg('nose', default_value='0.24',
             description='m, base_footprint to the FRONT-most point of the chassis (tape-measure it '
                         'with the arm as it is now): every drive-only stop is placed by it'),
