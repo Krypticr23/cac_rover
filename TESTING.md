@@ -61,7 +61,12 @@ ros2 run teleop_twist_keyboard teleop_twist_keyboard
 - forward drives both sides forward, and a left turn (`angular.z` > 0) turns left. If not,
   fix it with `swap_sides`, `invert_left`, `invert_right`;
 - `/estop` stops the wheels and holds them;
-- the wheels stop within about 0.5 s of the last teleop command.
+- the wheels stop within about 0.5 s of the last teleop command;
+- every encoder counts (`python3 scripts/encoder_gui.py`, or `/rover/status`), and the two on
+  each side count alike. A wheel that lags its same-side partner badly has a bad encoder: list
+  it in `ignore_encoders` (default `FL`, broken 2026-12-22). One that is not listed is still
+  dropped by the bridge itself after about 0.75 m of driving if it keeps lagging
+  (`enc_auto_drop`, logged as `ENC .. DROPPED` and shown in `/rover/status`).
 
 ## Stage 3: the arm on the bench, robot still
 
@@ -128,6 +133,35 @@ Drive a slow loop through the arena by hand and watch RViz.
 - no "map jump" in `/safety/status` after a full loop. If the map stops closing loops at all
   (no loop closures in `/rtabmap/info` after driving past the same place), say so: the odometry
   variance was tightened to reject false ones and real wheel slip may need it looser.
+
+### The rear webcam (optional, helps the tag fix)
+
+The tags are only on the start-zone wall, so the RealSense loses them on every leg away from
+it. A USB webcam looking backwards keeps them in view for the first few metres; the marker
+localizer reads it, nothing else does (no depth, not in the map). On-board cameras cost no
+points (2027 rulebook: only the arena cameras are scored).
+
+```bash
+ls /dev/v4l/by-id/                    # use the webcam's ...-video-index0, NOT /dev/videoN
+# calibrate once (a printed checkerboard; 8x6 inner corners of 25 mm squares here):
+ros2 run v4l2_camera v4l2_camera_node --ros-args -r __ns:=/rear_cam -p video_device:=/dev/v4l/by-id/...-video-index0
+ros2 run camera_calibration cameracalibrator --size 8x6 --square 0.025 \
+    --ros-args -r image:=/rear_cam/image_raw -r camera:=/rear_cam
+#   move the board around until CALIBRATE lights up, press it, then SAVE; unpack
+#   /tmp/calibrationdata.tar.gz and copy ost.yaml to ~/rear_cam.yaml
+ros2 launch cac_rover rover_autonomy.launch.py ... \
+    rear_camera:=/dev/v4l/by-id/...-video-index0 rear_camera_info_url:=file://$HOME/rear_cam.yaml \
+    rear_camera_height:=... rear_camera_pitch_deg:=... rear_camera_x:=...
+```
+
+Measure the lens: height above the floor, pitch down, and its distance D back from the hopper
+box's FRONT face: `rear_camera_x` = 0.196 - D (on the back face of the 0.40 m frame: -0.204).
+Without a calibration file it assumes `rear_camera_hfov_deg` (70) and warns: ranges are then
+only as good as that number.
+
+**Pass:** park with the BACK to the tags 1-2 m away: `/localization/status` shows
+`"/rear_cam/image_raw": {"fixes": ...}` climbing, and the anchor agrees (within ~5 cm) with
+the one the RealSense gives when you turn the rover round to face them.
 
 ## Stage 5: calibrate the drive, wheels on the ground
 
