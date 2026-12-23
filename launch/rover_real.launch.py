@@ -342,9 +342,11 @@ def generate_launch_description():
             description='udev link from scripts/laptop_setup.sh; else /dev/serial/by-id/...'),
         arg('mcu_protocol', default_value='drive',
             description="cac: firmware/rover_base (V/S/E); drive: the team's ESP32 sketch (HELLO/DRIVE/STOP)"),
-        arg('swap_sides', default_value='true', description="MCU 'left' drives the right wheels (turns reversed)"),
-        arg('invert_left', default_value='true', description='left wheels run backwards when told forwards'),
-        arg('invert_right', default_value='true', description='right wheels run backwards when told forwards'),
+        arg('swap_sides', default_value='false',
+            description="true if MCU 'left' drives the right wheels. false for the sketch of 2026-12-23, which "
+                        'fixes the directions itself (INV / ENC_INV) so that RC agrees'),
+        arg('invert_left', default_value='false', description='true if the left wheels run backwards when told forwards'),
+        arg('invert_right', default_value='false', description='true if the right wheels run backwards when told forwards'),
         arg('pwm_limit', default_value='80', description='mcu_protocol:=drive: max |pwm| sent, of 255'),
         arg('max_wheel_speed', default_value='0.419',
             description='mcu_protocol:=drive: wheel m/s at pwm 255 (50 rpm x 0.160 m wheel; measure it)'),
@@ -365,7 +367,7 @@ def generate_launch_description():
         arg('enc_auto_drop', default_value='true',
             description='drop a wheel encoder that keeps counting well under its same-side partner '
                         '(logged as "ENC .. DROPPED", shown in /rover/status)'),
-        arg('ticks_per_rev', default_value='1440',
+        arg('ticks_per_rev', default_value='2800',
             description='encoder counts per WHEEL turn as the board sends them (v2: x4 quadrature, '
                         'so 4 x encoder lines x gearbox ratio); measure: calibrate.py drive'),
         arg('mapping', default_value='slam_toolbox', description='slam_toolbox, rtabmap or none'),

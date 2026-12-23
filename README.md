@@ -156,14 +156,14 @@ stop the service before you run `ros2 launch` yourself.
 | `tag_layout` | wall | where the start-zone tags are: see "On the day" |
 | `time_limit` | 600 | s of run: **600 in the prelims, 900 in the final**. The mission plans to finish 20 s early |
 | `cycles` | 20 | cap on dig-carry-dump cycles; 20 = as many as the time allows. `cycles:=1` for a first test |
-| `swap_sides`, `invert_left`, `invert_right` | true, true, true | wheel wiring; check with the wheels off the ground |
+| `swap_sides`, `invert_left`, `invert_right` | false, false, false | the drive sketch (`firmware/motor_esp32_v2`, 2026-12-23) fixes the directions itself, so RC and the Jetson agree. Flash that sketch first: with an older one the rover drives BACKWARDS. Check with the wheels off the ground |
 | `ignore_encoders` | FL | broken encoders left out of their side's mean; empty once repaired |
 | `odom_source` | wheel | `mixed` also fuses visual odometry's forward speed into the EKF |
 | `lidar_yaw_deg`, `lidar_tilt_deg` | 0, 0 | lidar fitted only: 180 if forward driving shows as backward `/odom_icp`; the real lidar is level |
 | `pwm_limit` | 80 | max pwm of 255 sent to the ESP32 |
 | `max_wheel_speed` | 0.419 | wheel m/s at pwm 255: 50 rpm x 0.160 m wheel, computed, not measured |
 | `odom_source` | wheel | EKF of the v2 board's encoders + the D435i gyro (heading from the gyro alone). `icp` = lidar odometry, needs `lidar:=full`; `visual` = RTAB-Map's own, lost track on the real floor once (2026-12-01) |
-| `encoders`, `ticks_per_rev` | true, 1440 | the v2 drive board's `ENC` lines drive `/odom` while they arrive (dead reckoning from the commands without them, as with v1). `ticks_per_rev` = counts per WHEEL turn, x4: `calibrate.py drive` measures it |
+| `encoders`, `ticks_per_rev` | true, 2800 | the v2 drive board's `ENC` lines drive `/odom` while they arrive (dead reckoning from the commands without them, as with v1). `ticks_per_rev` = counts per WHEEL turn, x4: `calibrate.py drive` measures it |
 | `database_path` | `~/.ros/real_rover.db` | **RTAB-Map deletes it at every start** |
 | `power_log` | auto | energy log via `tegrastats`, saved to `~/cac_runs/power_*.csv` with Wh |
 

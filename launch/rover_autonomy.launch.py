@@ -43,7 +43,8 @@ Defaults (2026-12-21): the camera does the work, the lidar only backs it up
 from the v2 board's encoders + the D435i gyro (odom_source wheel), the map
 from the wall-masked depth, the slip check from the camera with the
 wall-masked scan as a backup when the camera judges nothing. A missing or
-stale lidar is ignored. swap_sides + both inverts (the real wiring), profile jetson.
+stale lidar is ignored. No swap_sides / inverts: the drive sketch (firmware/motor_esp32_v2,
+2026-12-23) fixes the directions itself. Profile jetson.
 THE SWITCH:  lidar:=off   no lidar at all
              lidar:=assist (default) as above
              lidar:=full  the 2026-11-29 bring-up setup (odom_source:=icp possible)
@@ -210,9 +211,10 @@ def generate_launch_description():
         arg('lidar_port', default_value='/dev/rplidar'),
         arg('lidar_baud', default_value='256000', description='A2M12'),
         arg('mcu_port', default_value='/dev/rover_mcu'),
-        arg('swap_sides', default_value='true', description='true with both inverts: the real wiring (turns checked 2026-12-22)'),
-        arg('invert_left', default_value='true', description='rover drove backwards when told forwards (2026-12-21)'),
-        arg('invert_right', default_value='true', description='rover drove backwards when told forwards (2026-12-21)'),
+        arg('swap_sides', default_value='false',
+            description='false with both inverts false: the drive sketch fixes the directions (checked 2026-12-23)'),
+        arg('invert_left', default_value='false', description='true only with a drive sketch older than 2026-12-23'),
+        arg('invert_right', default_value='false', description='true only with a drive sketch older than 2026-12-23'),
         arg('pwm_limit', default_value='80', description='max |pwm| of 255; keep it low at first'),
         arg('max_wheel_speed', default_value='0.419', description='wheel m/s at pwm 255: calibrate.py drive'),
         arg('track_scale', default_value='1.0', description='effective / wheel track: calibrate.py spin'),
@@ -221,7 +223,7 @@ def generate_launch_description():
         arg('ignore_encoders', default_value='FL', description='FL encoder not read (2026-12-22); empty = all four'),
         arg('enc_auto_drop', default_value='true',
             description='drop a wheel encoder that keeps counting well under its same-side partner'),
-        arg('ticks_per_rev', default_value='1440', description='encoder counts per wheel turn (x4)'),
+        arg('ticks_per_rev', default_value='2800', description='encoder counts per wheel turn (x4)'),
         arg('lidar_tilt_deg', default_value='0', description='the real lidar is level'),
         arg('lidar_yaw_deg', default_value='0',
             description='180 if forward driving shows as backward ICP odometry'),

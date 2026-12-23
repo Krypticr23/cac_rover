@@ -28,7 +28,7 @@
 
   Encoders use the ESP32 PCNT hardware (new driver, IDF 5 / arduino-esp32 >= 3.0): 2 channels per unit give x4 counting, the 16-bit
   counter is extended to 32 bits by the driver (accum_count) and a glitch filter drops pulses shorter than ENC_GLITCH_NS.
-  NOT flashed / not run on hardware yet: compiled only.
+  Run on the rover 2026-12-23, wheels off the ground: forward, backward, left, right, host e-stop.
 */
 #include <Arduino.h>
 #if __has_include(<esp_arduino_version.h>)
@@ -48,8 +48,12 @@ static const int ENC_B[4] = { 14, 26, 23, 32 };
 static const bool ENC_PULLUP = true;          // internal pull-up (open-collector encoders); harmless for push-pull ones
 
 // ---------------------------------------------------------------- per-wheel direction fixes (no re-wiring needed)
-static const bool INV[4] = { false, false, false, false };       // motor: reverse the DIR meaning of this wheel
-static const bool ENC_INV[4] = { false, false, false, true };   // encoder: reverse the counting sign of this wheel (forward must be +)
+// 2026-12-23: directions fixed HERE, so RC and the Jetson agree: positive = rover forward, counts UP going forward.
+// Matches the wiring after the RL/RR rework. With this sketch the Jetson bridge must run with
+// swap_sides:=false invert_left:=false invert_right:=false (otherwise it reverses everything again).
+//                               FL     FR     RL     RR
+static const bool INV[4]     = { true,  true,  true,  false };  // motor: reverse the DIR meaning of this wheel
+static const bool ENC_INV[4] = { true,  true,  false, true  };  // encoder: reverse the counting sign of this wheel (forward must be +)
 
 static const int CH_STEER = 0, CH_THROTTLE = 1, CH5 = 4, OVERRIDE = 1500;
 static const uint32_t BAUD = 115200, IBUS_TIMEOUT = 300, HOST_TIMEOUT = 300, RC_PERIOD_MS = 50;
