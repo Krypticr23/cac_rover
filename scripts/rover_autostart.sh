@@ -26,7 +26,7 @@ WS=$HOME/cac_ws
 LAUNCH_FILE=rover_autonomy.launch.py
 # MEASURE these on the rover. Add mission:=true only if the wheels should move on their own
 # (about 30 s after boot, mission_delay) with nobody at the keyboard.
-LAUNCH_ARGS="camera_height:=0.60 camera_pitch_deg:=15 lidar_height:=0.70"
+LAUNCH_ARGS="camera_height:=0.61 camera_pitch_deg:=14 lidar_height:=0.70"
 # s to wait for /dev/rplidar and /dev/rover_mcu before starting anyway
 DEVICE_WAIT=60
 EOF

@@ -348,10 +348,11 @@ def generate_launch_description():
         arg('invert_left', default_value='false', description='true if the left wheels run backwards when told forwards'),
         arg('invert_right', default_value='false', description='true if the right wheels run backwards when told forwards'),
         arg('pwm_limit', default_value='80', description='mcu_protocol:=drive: max |pwm| sent, of 255'),
-        arg('max_wheel_speed', default_value='0.419',
-            description='mcu_protocol:=drive: wheel m/s at pwm 255 (50 rpm x 0.160 m wheel; measure it)'),
-        arg('track_scale', default_value='1.0',
-            description='effective skid-steer track / wheel track; calibrate.py spin measures it'),
+        arg('max_wheel_speed', default_value='0.445',
+            description='mcu_protocol:=drive: wheel m/s at pwm 255 (measured 2026-12-23; calibrate.py drive)'),
+        arg('track_scale', default_value='1.9',
+            description='effective skid-steer track / wheel track, measured on tiles 2026-12-23; '
+                        'redo it on sand: calibrate.py spin'),
         arg('body', default_value='0.25,-0.33,0.30,-0.30',
             description="the real robot's OUTER outline, 'front,rear,left,right' m from base_footprint "
                         "(the wheel centre; rear and right negative), wheels, battery box and arm "
@@ -375,8 +376,8 @@ def generate_launch_description():
             description='lidar yaw on the mast; 180 if forward driving shows up as backward ICP odometry'),
         arg('lidar_tilt_deg', default_value='',
             description='lidar pitch, deg down; empty = 0 for slam_toolbox, 17 for rtabmap'),
-        arg('camera_height', default_value='', description='cac_bot: camera above ground, m (empty: sim 0.60)'),
-        arg('camera_pitch_deg', default_value='', description='cac_bot: camera pitch, deg down (empty: sim 15)'),
+        arg('camera_height', default_value='0.61', description='cac_bot: camera above ground, m (measured 2026-12-23)'),
+        arg('camera_pitch_deg', default_value='14', description='cac_bot: camera pitch, deg down (measured 2026-12-23)'),
         arg('lidar_height', default_value='', description='cac_bot: lidar above ground, m (empty: sim 0.70)'),
         arg('rear_camera', default_value='',
             description='rear USB webcam device (/dev/v4l/by-id/...-video-index0); empty = none'),

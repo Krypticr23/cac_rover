@@ -48,7 +48,7 @@ source ~/cac_ws/install/setup.bash                # add to ~/.bashrc
 
 ```bash
 # 1. bring-up: sensors, ESP32 bridge, RTAB-Map, Nav2, localizer, craters. Drive with teleop.
-ros2 launch cac_rover rover_autonomy.launch.py camera_height:=0.60 camera_pitch_deg:=15
+ros2 launch cac_rover rover_autonomy.launch.py camera_height:=0.61 camera_pitch_deg:=14
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
 ros2 topic echo /localization/status       # "initialized": true once the start-zone tags agree
 
@@ -127,7 +127,7 @@ Its settings are in `~/.config/cac_rover/autostart.env`. Edit that file, then ru
 ```bash
 ROS_DOMAIN_ID=0
 LAUNCH_FILE=rover_autonomy.launch.py
-LAUNCH_ARGS="camera_height:=0.60 camera_pitch_deg:=15 lidar_height:=0.70"   # your measured values
+LAUNCH_ARGS="camera_height:=0.61 camera_pitch_deg:=14 lidar_height:=0.70"   # your measured values
 DEVICE_WAIT=60      # s to wait for /dev/rplidar and /dev/rover_mcu
 ```
 
@@ -150,7 +150,7 @@ stop the service before you run `ros2 launch` yourself.
 
 | argument | default | what |
 |---|---|---|
-| `camera_height`, `camera_pitch_deg` | sim mast (0.60 m, 15 deg) | **measure them.** The localizer rejects tag fixes when the camera height is more than 0.12 m off. (`lidar_height` too, only with `lidar:=full`.) |
+| `camera_height`, `camera_pitch_deg` | 0.61, 14 | measured 2026-12-23 (gravity and the floor in the depth image). **Measure them again if the mount moves**: a wrong pitch also makes the gyro under-read turns. The localizer rejects tag fixes when the camera height is more than 0.12 m off. (`lidar_height` too, only with `lidar:=full`.) |
 | `lidar` | assist | **the lidar switch.** `assist`: the camera does everything, the wall-masked lidar only backs up the slip check (unplugged or stale: ignored). `off`: no RPLidar. `full`: the old lidar setup (needed for `odom_source:=icp`; uses the walls). `true` = full, `false` = off |
 | `wall_mask`, `wall_margin` | true, 0.30 | every depth consumer reads `/masked/depth`: nothing on, past or within 0.30 m of a wall |
 | `tag_layout` | wall | where the start-zone tags are: see "On the day" |
@@ -161,7 +161,8 @@ stop the service before you run `ros2 launch` yourself.
 | `odom_source` | wheel | `mixed` also fuses visual odometry's forward speed into the EKF |
 | `lidar_yaw_deg`, `lidar_tilt_deg` | 0, 0 | lidar fitted only: 180 if forward driving shows as backward `/odom_icp`; the real lidar is level |
 | `pwm_limit` | 80 | max pwm of 255 sent to the ESP32 |
-| `max_wheel_speed` | 0.419 | wheel m/s at pwm 255: 50 rpm x 0.160 m wheel, computed, not measured |
+| `max_wheel_speed` | 0.445 | wheel m/s at pwm 255, measured on the floor 2026-12-23 |
+| `track_scale` | 1.9 | how much the wheels slip in turns, measured on tiles 2026-12-23; **redo on sand** (`calibrate.py spin`). With `pwm_limit` 80 turns top out near 0.34 rad/s |
 | `odom_source` | wheel | EKF of the v2 board's encoders + the D435i gyro (heading from the gyro alone). `icp` = lidar odometry, needs `lidar:=full`; `visual` = RTAB-Map's own, lost track on the real floor once (2026-12-01) |
 | `encoders`, `ticks_per_rev` | true, 2800 | the v2 drive board's `ENC` lines drive `/odom` while they arrive (dead reckoning from the commands without them, as with v1). `ticks_per_rev` = counts per WHEEL turn, x4: `calibrate.py drive` measures it |
 | `database_path` | `~/.ros/real_rover.db` | **RTAB-Map deletes it at every start** |
