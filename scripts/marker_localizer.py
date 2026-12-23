@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Anchor the SLAM map to the ARENA frame with the start-zone ArUco markers.
+Anchor the SLAM map to the ARENA frame with the start-zone tags (AprilTag or ArUco).
 
     TF  arena -> map            (this node)       the arena frame: (0, 0) = SW corner
         map   -> odom           (RTAB-Map)        SLAM: loop closures, the occupancy grid
@@ -14,7 +14,8 @@ is told them (gen_competition.MARKERS: id, arena x, y, facing yaw) and nothing
 else about the arena. It never reads ground truth.
 
 Per camera frame:
-  1. detect the tags (tag_family: aruco = DICT_4X4_50, apriltag = tag36h11);
+  1. detect the tags (tag_family: apriltag = tag36h11, aruco = DICT_4X4_50) and put
+     their corners in upright order, whichever way up the print's code is;
   2. ONE PnP over the corners of every known tag in view, in arena coordinates
      (tags on different walls are not coplanar, which pins down yaw); a lone tag
      is solved with IPPE_SQUARE;
@@ -22,7 +23,9 @@ Per camera frame:
      against the camera's known height and the rover being level;
   4. with map -> base_footprint at the image stamp: arena -> map candidate.
 Frames taken while turning faster than max_turn_rate are skipped (motion blur
-and TF timing turn a turn into a yaw error).
+and TF timing turn a turn into a yaw error). A tag smaller than min_tag_px in the
+image is left out: its corners are ~1 px off, and two small tags at 2-2.7 m gave a
+steady 2-3.5 deg yaw error (2026-12-23, sim rear camera).
 
 More cameras: extra_cameras:='/rear_cam/image|/rear_cam/camera_info' (comma-separated
 image|camera_info pairs). Each is solved on its own, with its own intrinsics and
@@ -68,7 +71,7 @@ from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformL
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_competition as G      # noqa: E402  (MARKERS, MARKER_SIDE, MARKER_TOP)
-import gen_markers as GM         # noqa: E402  (BORDER_FRACTION)
+import gen_markers as GM         # noqa: E402  (FAMILIES)
 
 _NEW_API = hasattr(cv2.aruco, 'ArucoDetector')
 
@@ -139,6 +142,48 @@ def tag_corners_arena(x, y, yaw, black, centre_z, face_off=0.011):
                      c + right * h - up * h, c - right * h - up * h])
 
 
+def make_detector(family):
+    """image (mono8) -> (corners, ids, rejected), across the OpenCV 4.7 aruco rename."""
+    if family not in GM.FAMILIES:
+        raise ValueError(f'tag_family must be one of {sorted(GM.FAMILIES)}, not {family!r}')
+    d = cv2.aruco.getPredefinedDictionary(GM.FAMILIES[family])
+    prm = cv2.aruco.DetectorParameters() if _NEW_API else cv2.aruco.DetectorParameters_create()
+    # OpenCV 4.6 merges squares closer than this (x perimeter) and keeps the OUTER one. At its
+    # 0.05 the paper's edge won over the black square when the white border was only 1 cell (the
+    # official AprilTag prints) on a darker wall: read in 5-7 of 15 rendered views, 15 of 15 at
+    # 0.02 (2026-12-23); at 0.01 the square's own inner and outer edges start to count twice.
+    prm.minMarkerDistanceRate = 0.02
+    # 60 rendered views, one tag at 0.8-2 m (2026-12-23): median error 24 -> 8 mm and
+    # 0.54 -> 0.09 deg of yaw, no slower. A small window: far tags have small cells.
+    prm.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    prm.cornerRefinementWinSize = 3
+    if _NEW_API:
+        return cv2.aruco.ArucoDetector(d, prm).detectMarkers
+    return lambda img: cv2.aruco.detectMarkers(img, d, parameters=prm)
+
+
+def tag_square(black):
+    """A tag's corners in its own frame, in IPPE_SQUARE's order."""
+    h = black / 2
+    return np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], dtype=np.float64)
+
+
+def tag_px(q):
+    """Mean side of the black square in the image, px."""
+    return float(np.mean(np.linalg.norm(q - np.roll(q, 1, axis=0), axis=1)))
+
+
+def upright(c):
+    """(4x2 corners from the image's top-left, clockwise; quarter turns applied). The
+    detector starts at the CODE's top-left, and the official AprilTag images are upside
+    down next to OpenCV's (tag36_11_00000.png, checked 2026-12-23), so a normal print came
+    out rolled 180 deg and failed the geometry check. The tags hang square on the walls and
+    the camera is not rolled, so the image itself says which corner is the top left."""
+    c = np.asarray(c).reshape(4, 2)
+    k = max(range(4), key=lambda j: float((np.roll(c, -j, axis=0) * [[-1, -1], [1, -1], [1, 1], [-1, 1]]).sum()))
+    return np.roll(c, -k, axis=0), k
+
+
 class MarkerLocalizer(Node):
     def __init__(self):
         super().__init__('marker_localizer')
@@ -152,6 +197,11 @@ class MarkerLocalizer(Node):
         p('max_turn_rate', 0.25)          # rad/s; frames taken faster are skipped
         p('max_range', 4.5)               # m, camera to the nearest tag used
         p('single_max_range', 2.0)        # m, a lone tag is trusted only this close
+        # px: a tag smaller than this in the image (mean side of its black square) is left
+        # out of the solve. Its corners come out ~1 px off (the black square looks ~1 px
+        # small on two sides: thresholded edges); measured 2026-12-23 in the sim, 1.0-1.4 px
+        # rms at 30-36 px. Two such tags at 2-2.7 m put a steady 2-3.5 deg into the yaw.
+        p('min_tag_px', 40.0)
         p('min_initial', 5)
         p('gain_multi', 0.3)
         p('gain_single', 0.1)
@@ -165,26 +215,18 @@ class MarkerLocalizer(Node):
         # every one of them was a third of a core, and the filter needs only a few
         # fixes a second (min_initial 5 for the first, then a slow blend). 0 = all.
         p('max_rate', 5.0)
-        p('tag_family', G.TAG_FAMILY)     # aruco (DICT_4X4_50) or apriltag (tag36h11)
+        p('tag_family', G.TAG_FAMILY)     # apriltag (tag36h11) or aruco (DICT_4X4_50)
         p('extra_cameras', '')            # 'image|camera_info,...' (e.g. the rear webcam)
         p('uncalibrated_hfov_deg', 0.0)   # K for a camera_info with K = 0; 0 = wait for a real one
         g = lambda n: self.get_parameter(n).value     # noqa: E731
         self.arena, self.map, self.base = g('arena_frame'), g('map_frame'), g('base_frame')
 
-        black = G.MARKER_SIDE / (1 + 2 * GM.BORDER_FRACTION)
+        black = G.TAG_BLACK
         centre_z = g('grade_z') + G.MARKER_TOP - G.MARKER_SIDE / 2
         self.black = black
         self.tags = {mid: tag_corners_arena(x, y, yaw, black, centre_z) for mid, x, y, yaw in G.MARKERS}
         fam = g('tag_family')
-        if fam not in GM.FAMILIES:
-            raise ValueError(f'tag_family must be one of {sorted(GM.FAMILIES)}, not {fam!r}')
-        d = cv2.aruco.getPredefinedDictionary(GM.FAMILIES[fam])
-        if _NEW_API:
-            self._det = cv2.aruco.ArucoDetector(d, cv2.aruco.DetectorParameters())
-            self.detect = lambda img: self._det.detectMarkers(img)
-        else:
-            prm = cv2.aruco.DetectorParameters_create()
-            self.detect = lambda img: cv2.aruco.detectMarkers(img, d, parameters=prm)
+        self.detect = make_detector(fam)
 
         self.bridge = CvBridge()
         self.R_base_imu = None
@@ -204,6 +246,9 @@ class MarkerLocalizer(Node):
         self.tf_pub = TransformBroadcaster(self)
         self.status_pub = self.create_publisher(String, '/localization/status', 10)
         self.pose_pub = self.create_publisher(PoseStamped, '/localization/marker_pose', 10)
+        # every candidate that passed the checks, accepted or not (JSON: camera, tags, range,
+        # base pose in the arena, image stamp), for checking each camera against ground truth
+        self.cand_pub = self.create_publisher(String, '/localization/candidates', 50)
         # every tag the camera has seen, where it SAW it: on the map (RViz), latched.
         # A plate drawn away from the tag's real spot is the localisation error.
         self.seen = {}                  # id -> (T_map_tag, detections)
@@ -228,7 +273,7 @@ class MarkerLocalizer(Node):
         self.create_subscription(Imu, g('imu_topic'), self.on_imu, qos_profile_sensor_data)
         self.create_timer(0.05, self.publish_tf)
         self.create_timer(1.0, self.publish_status)
-        self.get_logger().info(f'{len(self.tags)} start-zone tags, black side {black:.4f} m, '
+        self.get_logger().info(f'{len(self.tags)} start-zone {fam} tags, black side {black:.4f} m, '
                                f'cameras {[c["name"] for c in self.cams]}; '
                                f'waiting for a fix to publish {self.arena} -> {self.map}')
 
@@ -304,21 +349,28 @@ class MarkerLocalizer(Node):
         except TransformException:
             return
         cam['detections'] += 1
+        corners = [upright(c)[0] for c in corners]
         self.K, self.D, self.T_base_cam = cam['K'], cam['D'], cam['T_base_cam']
         self.mark_tags(corners, ids, mat_of_tf(tf_mb), msg.header.stamp)
         obj, imgp, used = [], [], []
+        min_px = self.get_parameter('min_tag_px').value
+        small = []
         for c, i in zip(corners, ids.flatten()):
+            if int(i) in self.tags and tag_px(c) < min_px:
+                small.append(int(i))
+                continue
             if int(i) in self.tags:
                 obj.append(self.tags[int(i)])
                 imgp.append(c.reshape(4, 2))
                 used.append(int(i))
         if not used:
+            if small:
+                self.last = {'rejected': 'small', 'tags': small, 'camera': cam['name']}
             return
         obj = np.concatenate(obj).astype(np.float64)
         imgp = np.concatenate(imgp).astype(np.float64)
         if len(used) == 1:
-            h = self.black / 2
-            local = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], dtype=np.float64)
+            local = tag_square(self.black)
             ok, rvec, tvec = cv2.solvePnP(local, imgp, self.K, self.D, flags=cv2.SOLVEPNP_IPPE_SQUARE)
             if not ok:
                 return
@@ -360,6 +412,11 @@ class MarkerLocalizer(Node):
                            math.atan2(T_arena_base[1, 0], T_arena_base[0, 0]))
         base_map = pose2(tf_mb.translation.x, tf_mb.translation.y, yaw_of_q(tf_mb.rotation))
         cand = compose2(base_arena, inverse2(base_map))     # arena -> map
+        st = msg.header.stamp
+        self.cand_pub.publish(String(data=json.dumps({
+            'camera': cam['name'], 'tags': used, 'range': round(float(rng), 3),
+            'base_arena': [round(float(v), 4) for v in base_arena],
+            'stamp': st.sec + st.nanosec * 1e-9})))
         before = self.fixes
         self.accept(cand, len(used), rng, base_arena, msg.header.stamp)
         cam['fixes'] += self.fixes - before
@@ -369,8 +426,7 @@ class MarkerLocalizer(Node):
         """Each tag in this frame, solved on its own (IPPE square) and put on the map
         through the rover's map pose: /localization/tag_markers, one plate + label per
         tag id, averaged over its detections. Drawn whether or not the fix is accepted."""
-        h = self.black / 2
-        local = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], dtype=np.float64)
+        local = tag_square(self.black)
         for c, i in zip(corners, ids.flatten()):
             ok, rvec, tvec = cv2.solvePnP(local, c.reshape(4, 2).astype(np.float64), self.K, self.D,
                                           flags=cv2.SOLVEPNP_IPPE_SQUARE)

@@ -27,7 +27,7 @@ What runs
                          robot_state_publisher (cac_bot + the measured mounts),
                          depth_wall_mask.py (depth with the walls blanked, /masked/depth),
                          RTAB-Map + EKF, Nav2 with STVL and the colour clouds
-  marker_localizer.py    arena -> map from the start-zone ArUco tags (the RealSense colour)
+  marker_localizer.py    arena -> map from the start-zone AprilTags (the RealSense colour)
   crater_detector.py     /crater/points from /nav/rgb_cloud
   arena_keepout.py       the wall band as obstacles, arena frame
   safety_monitor.py      stuck / tilt / localisation jumps -> /safety/status
@@ -56,9 +56,10 @@ Before the first mission run (README "Real rover: autonomy"):
     wall (default): ID 0 on the WEST wall 1.00 m down from the top-left corner,
     facing east; ID 1 on the NORTH wall 1.00 m right of the corner, facing
     south. Plate TOP 0.45 m above the floor (tag_top:=, measure it), 0.25 m
-    plate (0.184 m black square), nothing on the back. ArUco DICT_4X4_50 by
-    default; tag_family:=apriltag for tag36h11. Print them with
-    scripts/gen_markers.py [--family apriltag] --ids 0 1, or the anchor is wrong
+    plate, nothing on the back. AprilTag tag36h11 by default (tag_family:=aruco
+    for DICT_4X4_50). tag_size:= is the side of the BLACK square, taped: every
+    distance scales with it. Check both with scripts/tag_check.py (camera only).
+    Tags off these spots put the anchor wrong
     by however far they are off;
   * put the rover near the MIDDLE of the start zone: it turns in place to find
     the tags and needs ~0.7 m clear of both walls;
@@ -109,6 +110,7 @@ def launch_setup(context):
     # the berm and arena size given on the day, for every node that reads arena_layout
     os.environ['CAC_BERM'], os.environ['CAC_ARENA'] = a['berm'], a['arena']
     os.environ['CAC_TAG_TOP'] = a['tag_top']
+    os.environ['CAC_TAG_SIZE'] = a['tag_size']
     os.environ['CAC_TAG_LAYOUT'] = a['tag_layout']
     lidar = lidar_mode(a['lidar'])
     if lidar != 'full' and a['odom_source'] == 'icp':
@@ -127,6 +129,7 @@ def launch_setup(context):
         SetEnvironmentVariable('CAC_BERM', a['berm']),
         SetEnvironmentVariable('CAC_ARENA', a['arena']),
         SetEnvironmentVariable('CAC_TAG_TOP', a['tag_top']),
+        SetEnvironmentVariable('CAC_TAG_SIZE', a['tag_size']),
         SetEnvironmentVariable('CAC_TAG_LAYOUT', a['tag_layout']),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(share, 'launch', 'rover_real.launch.py')),
@@ -139,10 +142,11 @@ def launch_setup(context):
                             '-p', f'camera_info_topic:={CAM}/color/camera_info',
                             '-p', 'imu_topic:=/imu/data',
                             '-p', f'tag_family:={a["tag_family"]}',
-                            # the rear webcam, if fitted: the tags behind the rover
-                            '-p', 'extra_cameras:=' + ('/rear_cam/image_raw|/rear_cam/camera_info'
-                                                       if a['rear_camera'] else ''),
-                            '-p', f'uncalibrated_hfov_deg:={a["rear_camera_hfov_deg"]}'],
+                            # the rear webcam, if fitted: the tags behind the rover. Never an
+                            # empty '-p extra_cameras:=': rcl cannot parse it, the node dies
+                            *(['-p', 'extra_cameras:=/rear_cam/image_raw|/rear_cam/camera_info']
+                              if a['rear_camera'] else []),
+                            '-p', f'uncalibrated_hfov_deg:={float(a["rear_camera_hfov_deg"])}'],
                        name='marker_localizer', output='screen'),
         ExecuteProcess(cmd=[py, os.path.join(scripts, 'crater_detector.py')],
                        name='crater_detector', output='screen'),
@@ -284,8 +288,10 @@ def generate_launch_description():
             description='m, nose short of the berm target\'s near (east) edge at the unload stop'),
         arg('tag_top', default_value='0.45',
             description='m, the MEASURED height of each tag plate\'s top above the arena floor (<= 0.60)'),
-        arg('tag_family', default_value='aruco',
-            description='aruco (DICT_4X4_50) or apriltag (tag36h11); print tags 0 and 1, see README'),
+        arg('tag_family', default_value='apriltag',
+            description='apriltag (tag36h11) or aruco (DICT_4X4_50); IDs 0 and 1, see README'),
+        arg('tag_size', default_value='0.188',
+            description='m, side of the printed BLACK square (measured 2026-12-23; 0 = 0.184, the sim textures)'),
         arg('time_limit', default_value='600', description='s of run: 600 prelims, 900 the final'),
         arg('berm', default_value='1,4.25',
             description='X,Y m: berm target centre as CAC gives it, X right and Y DOWN from the '

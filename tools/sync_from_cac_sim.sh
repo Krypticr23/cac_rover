@@ -7,7 +7,7 @@ LAUNCH="rover_real rover_autonomy rtabmap nav sensor_mapping bridge_test"
 SCRIPTS="rover_bridge fake_rover_base marker_localizer crater_detector arena_keepout autonomous_mission
  loader_mission competition_mission arena_layout gen_competition gen_terrain gen_markers yolo_obstacles
  nav_goal jetson_power_log safety_monitor preflight calibrate run_logger run_report trail_publisher
- encoder_gui speed_check
+ encoder_gui speed_check tag_check
  depth_wall_mask"
 rm -rf $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
 mkdir -p $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes

@@ -101,6 +101,17 @@ wall rule and the lidar switch"); with `lidar:=full` also measure its height.
 Put the two start-zone tags **on the start zone's walls** (README "On the day": tag 0 west
 wall, tag 1 north wall), and park the rover near the middle of the zone.
 
+Check the tags first, with only the camera running (no motor board, nothing moves):
+
+```bash
+ros2 launch realsense2_camera rs_launch.py rgb_camera.color_profile:=640x480x15
+python3 scripts/tag_check.py --tape 1.50      # one tag, taped: lens to tag centre, m
+```
+
+It must list the tag's ID, in nearly every frame, and it prints the tag size that fits the
+tape. The default is the team's 0.188 m BLACK square; for other prints pass `tag_size:=` below
+(and `--tag-size` to `calibrate.py mounts`). AprilTag 36h11 is the default; `tag_family:=aruco` for DICT_4X4_50.
+
 ```bash
 ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... camera_pitch_deg:=...
 python3 scripts/preflight.py                  # PASS / WARN / FAIL; exit 1 on any FAIL

@@ -92,7 +92,8 @@ def main():
     ap.add_argument('--rate', type=float, default=0.4, help='spin: rad/s commanded')
     ap.add_argument('--tape', action='store_true', help='drive: type in the taped distance')
     ap.add_argument('--sim', action='store_true', help='sim topics and sim time')
-    ap.add_argument('--tag-family', default=None, help='mounts: aruco or apriltag (default gen_competition)')
+    ap.add_argument('--tag-family', default=None, help='mounts: apriltag (default) or aruco')
+    ap.add_argument('--tag-size', type=float, default=None, help='mounts: black square side, m (as tag_size:=)')
     a = ap.parse_args()
     if a.mode != 'mounts' and not a.yes:
         sys.exit(f'{a.mode} moves the rover: clear the space around it and add --yes')
@@ -401,17 +402,12 @@ def spin(n, a):
 def mounts(n, a):
     import cv2
     import gen_competition as G
-    import gen_markers as GM
-    from marker_localizer import tag_corners_arena
+    from marker_localizer import make_detector, tag_corners_arena, upright
     need(n, 'image', 'K')
     fam = a.tag_family or G.TAG_FAMILY
-    dic = cv2.aruco.getPredefinedDictionary(GM.FAMILIES[fam])
-    if hasattr(cv2.aruco, 'ArucoDetector'):
-        detect = cv2.aruco.ArucoDetector(dic, cv2.aruco.DetectorParameters()).detectMarkers
-    else:                       # OpenCV < 4.7 (JetPack's)
-        prm = cv2.aruco.DetectorParameters_create()
-        detect = lambda g: cv2.aruco.detectMarkers(g, dic, parameters=prm)   # noqa: E731
-    black = G.MARKER_SIDE / (1 + 2 * GM.BORDER_FRACTION)
+    detect = make_detector(fam)
+    # the sim's textures are 0.184 m, the real prints G.TAG_BLACK
+    black = a.tag_size or (G.MARKER_SIDE / 1.36 if a.sim else G.TAG_BLACK)
     tags = {mid: tag_corners_arena(x, y, yaw, black, G.MARKER_TOP - G.MARKER_SIDE / 2) for mid, x, y, yaw in G.MARKERS}
     from rclpy.time import Time
     from tf2_ros import TransformException
@@ -433,7 +429,7 @@ def mounts(n, a):
         for c, i in zip(corners, ids.flatten()):
             if int(i) in tags:
                 obj.append(tags[int(i)])
-                imgp.append(c.reshape(4, 2))
+                imgp.append(upright(c)[0])
         if not obj:
             continue
         ok, rvec, tvec = cv2.solvePnP(np.concatenate(obj), np.concatenate(imgp).astype(np.float64), n.K, n.D,

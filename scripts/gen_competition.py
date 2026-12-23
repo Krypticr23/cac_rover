@@ -89,14 +89,21 @@ MARKERS = TAG_LAYOUTS[TAG_LAYOUT]
 # tag 0 was in view and facing the camera 261 s, tag 1 209 s, BOTH at once 146 s
 # (a two-tag fix pins yaw: they are on different walls); the dropped ones were
 # 2 (1.95, 4.75, facing west) 16 s and 3 (1.95, 3.05, facing SE) 99 s.
-# Tag family: CAC_TAG_FAMILY=aruco (DICT_4X4_50, default) or apriltag (tag36h11),
+# Tag family: CAC_TAG_FAMILY=apriltag (tag36h11, default: the team's tags) or aruco (DICT_4X4_50),
 # the same for the world and marker_localizer (launch arg tag_family sets it).
-TAG_FAMILY = os.environ.get('CAC_TAG_FAMILY', 'aruco')
+TAG_FAMILY = os.environ.get('CAC_TAG_FAMILY', 'apriltag')
 if TAG_FAMILY not in ('aruco', 'apriltag'):
     raise ValueError(f"CAC_TAG_FAMILY must be aruco or apriltag, not {TAG_FAMILY!r}")
 # Plate side and top height above grade. The source model in cac_arena.sdf is
 # 0.40 m square with its top 0.60 m up; 0.40 m breaks the 2027 25 x 25 cm limit.
 MARKER_SIDE = 0.25
+# Side of the tag's BLACK square, m (CAC_TAG_SIZE; launch arg tag_size:=): every distance
+# scales with it. Default 0.188: the team's printed tags, by ruler 2026-12-23. 0 = as
+# gen_markers.py draws it on the plate (0.18 quiet zone), 0.184 m: the sim's textures, so
+# autonomy.launch.py sets 0.
+TAG_BLACK = float(os.environ.get('CAC_TAG_SIZE') or 0.188) or MARKER_SIDE / (1 + 2 * 0.18)
+if not 0.02 <= TAG_BLACK <= MARKER_SIDE:
+    raise ValueError(f'CAC_TAG_SIZE {TAG_BLACK}: the black square must be 0.02..{MARKER_SIDE} m (metres, not mm)')
 # Plate top above grade, m (CAC_TAG_TOP; launch arg tag_top:=). 0.45 since 2026-12-19,
 # when the camera came down to 0.60 m / 15 deg for the 0.75 m height rule: the plate
 # (0.20..0.45, centre 0.325) then sits on the optical axis 1 m out (axis 0.33 m up)
