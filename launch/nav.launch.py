@@ -38,7 +38,7 @@ import tempfile
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch_ros.actions import ComposableNodeContainer
 from launch_ros.descriptions import ComposableNode
 
@@ -83,17 +83,27 @@ MODEL_OVERRIDES = {
 }
 
 
-def body_footprint(body):
-    """'front,rear,left,right' (m from base_footprint; rear and right negative) -> the
-    Nav2 footprint polygon string."""
+# m, pivot_link (Nav2's robot_base_frame) ahead of base_footprint, per model
+PIVOT_X = {'rover': 0.30, 'cac_bot': 0.035, 'cac_bot_servo': 0.035}
+
+
+def parse_body(body):
+    """'front,rear,left,right', m from base_footprint; rear and right negative."""
     f, r, l, rt = (float(v) for v in body.split(','))
     if not (f > 0 > r and l > 0 > rt):
         raise RuntimeError(f"body must be 'front,rear,left,right' with rear and right negative, not '{body}'")
+    return f, r, l, rt
+
+
+def body_footprint(body, pivot_x=0.0):
+    """The Nav2 footprint polygon string: body, but relative to pivot_link."""
+    f, r, l, rt = parse_body(body)
+    f, r = round(f - pivot_x, 4), round(r - pivot_x, 4)
     return f'[[{f}, {l}], [{f}, {rt}], [{r}, {rt}], [{r}, {l}]]'
 
 
 def resolved_params(src, use_sim_time, profile, model='rover', odom_topic='/odometry/filtered',
-                    yolo=False, boulder_fill=False, body=''):
+                    yolo=False, boulder_fill=False, body='', stop=False):
     """The yaml with use_sim_time in every node and the profile applied. One file
     for the container AND the components: the costmaps are child nodes of
     controller_server / planner_server and only see the container's params file."""
@@ -129,9 +139,32 @@ def resolved_params(src, use_sim_time, profile, model='rover', odom_topic='/odom
         gp['plugins'] = [p for p in gp['plugins'] if p != 'boulder_layer']
     overrides = (PC_OVERRIDES if profile == 'pc' else []) + MODEL_OVERRIDES[model]
     if body:                       # the measured real robot's outline beats the model's
-        fp = body_footprint(body)
+        fp = body_footprint(body, PIVOT_X.get(model, 0.0))
         overrides = overrides + [(['local_costmap', 'local_costmap'], 'footprint', fp),
-                                 (['global_costmap', 'global_costmap'], 'footprint', fp)]
+                                 (['global_costmap', 'global_costmap'], 'footprint', fp),
+                                 # coarse planning cells gave "Start occupied" on clear floor (2026-12-23)
+                                 (['planner_server'], 'GridBased', {'downsample_costmap': False})]
+        # The obstacle cloud drops points inside this box (centred on base_footprint) as the
+        # rover itself. The yaml's 1.8 x 0.9 m is the big rover with its bucket folded over
+        # the front; on the real robot it hid everything within 0.9 m ahead, and it drove
+        # into a chair (2026-12-23). Its own outline + 3 cm.
+        f, r, l, rt = parse_body(body)
+        obs = doc['nav_obstacles']['ros__parameters']
+        obs['Grid/FootprintLength'] = f'{2 * max(f, -r) + 0.06:.2f}'
+        obs['Grid/MaxGroundHeight'] = '0.12'     # as rover_real gives RTAB-Map
+        obs['Grid/FootprintWidth'] = f'{2 * max(l, -rt) + 0.06:.2f}'
+    if stop:
+        # obstacle_stop.py's cells (low rocks, holes) in both costmaps, and room to spare:
+        # with 3 cm of padding the rover passed a chair at 10-15 cm (2026-12-23)
+        for cm in ('local_costmap', 'global_costmap'):
+            cp = doc[cm][cm]['ros__parameters']
+            cp['footprint_padding'] = 0.10
+            cp['plugins'] = [q for q in cp['plugins'] if q != 'inflation_layer'] + ['stop_layer', 'inflation_layer']
+            cp['stop_layer'] = {
+                'plugin': 'nav2_costmap_2d/StaticLayer' if humble else 'nav2_costmap_2d::StaticLayer',
+                'enabled': True, 'map_topic': '/obstacle_stop/grid', 'map_subscribe_transient_local': True,
+                'subscribe_to_updates': False, 'use_maximum': True, 'track_unknown_space': False,
+                'transform_tolerance': 0.5}
     if overrides:
         for path, key, val in overrides:
             node = doc
@@ -157,10 +190,13 @@ def launch_setup(context):
     sim_time = a['use_sim_time'].lower() == 'true'
     if a['model'] not in MODEL_OVERRIDES:
         raise RuntimeError(f"model must be one of {sorted(MODEL_OVERRIDES)}, not '{a['model']}'")
+    guard = a['obstacle_stop'].lower() == 'true'
     params = resolved_params(os.path.join(share, 'config', 'nav2_rover.yaml'), sim_time, profile,
                              a['model'], a['odom_topic'], a['yolo'].lower() == 'true',
-                             a['boulder_fill'].lower() == 'true', a['body'])
+                             a['boulder_fill'].lower() == 'true', a['body'], guard)
     sim = {'use_sim_time': sim_time}
+    if guard and not a['body']:
+        raise RuntimeError('obstacle_stop:=true needs body:= (the outline it protects)')
     bts = os.path.join(share, 'config', 'behavior_trees')
 
     def nav2(pkg, plugin, name, remaps=(), more=None):
@@ -211,12 +247,20 @@ def launch_setup(context):
         # serves FollowWaypoints for the RViz Nav2 panel (launch/waypoint_gui.launch.py)
         nav2('nav2_waypoint_follower', 'nav2_waypoint_follower::WaypointFollower', 'waypoint_follower'),
         nav2('nav2_velocity_smoother', 'nav2_velocity_smoother::VelocitySmoother', 'velocity_smoother',
-             remaps=[('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', a['cmd_vel_topic'])]),
+             remaps=[('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', '/cmd_vel_nav_raw' if guard else a['cmd_vel_topic'])]),
         ComposableNode(package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
                        name='lifecycle_manager_navigation',
                        parameters=[sim, {'autostart': True, 'node_names': LIFECYCLE, 'bond_timeout': 10.0}]),
     ]
-    return [ComposableNodeContainer(
+    out = []
+    if guard:      # no node, no driving: Nav2 then only reaches /cmd_vel_nav_raw
+        out.append(ExecuteProcess(
+            cmd=['python3', os.path.join(share, 'scripts', 'obstacle_stop.py'), '--ros-args',
+                 '-p', f'use_sim_time:={str(sim_time).lower()}', '-p', f"body:='{a['body']}'",
+                 '-p', f"depth_topic:={a['depth_topic']}", '-p', f"info_topic:={a['depth_info_topic']}",
+                 '-p', f"odom_topic:={a['odom_topic']}", '-p', f"cmd_out:={a['cmd_vel_topic']}"],
+            name='obstacle_stop', output='screen'))
+    return out + [ComposableNodeContainer(
         name='nav_container', namespace='', package='rclcpp_components',
         # one thread per component: a slow plan does not stall the controller
         executable='component_container_isolated',
@@ -237,6 +281,9 @@ def generate_launch_description():
         arg('depth_info_topic', default_value='/rgbd/camera_info'),
         arg('rgb_topic', default_value='/rgbd/image', description='colour image registered to depth_topic'),
         arg('cmd_vel_topic', default_value='/cmd_vel'),
+        arg('obstacle_stop', default_value='false',
+            description='scripts/obstacle_stop.py between Nav2 and cmd_vel_topic: no driving into what the '
+                        'depth camera saw, whatever the costmaps say. Needs body:=. On in rover_real'),
         arg('odom_topic', default_value='/odometry/filtered',
             description='/odom_icp or /odom_visual with rtabmap odom_source:=icp|visual'),
         arg('yolo', default_value='false',

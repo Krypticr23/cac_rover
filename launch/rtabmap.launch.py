@@ -338,6 +338,7 @@ def launch_setup(context):
             remaps.append(('scan', t['scan_topic']))
     if profile == 'jetson':
         slam_params.update(JETSON_PARAMS)
+    slam_params['Grid/MaxGroundHeight'] = LaunchConfiguration('max_ground_height').perform(context)
     nodes = []
 
     # ---- Wheel + IMU EKF, the default odometry source ----------------------
@@ -521,6 +522,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'lidar_input', default_value='cloud',
             description="'cloud' = the sim's PointCloud2, 'scan' = a real RPLidar LaserScan"),
+        DeclareLaunchArgument(
+            'max_ground_height', default_value='0.0',
+            description='m: anything lower is ground in the grid, whatever its surface normal (0 = off). '
+                        'rover_real: 0.12, noisy far floor closed a 1.3 m gap (2026-12-23)'),
         *[DeclareLaunchArgument(k, default_value=v) for k, v in TOPIC_DEFAULTS.items()],
         OpaqueFunction(function=launch_setup),
     ])
