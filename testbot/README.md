@@ -221,6 +221,20 @@ Sources: `config/robot.yaml` (`bots.testbot`), then the laptop's `config/user_ov
 
 Left out on purpose: `imu.yaw_scale: 0.8096` (the test repo's notes say to set it to 1.0) and tag 3 (its position is made up).
 
+## Camera and tag mounting
+
+If the camera sits tilted or a tag hangs turned, the localizer rejects every view (`/localization/status` shows
+`"rejected": "geometry"`). Measure both once instead of re-hanging: put the bot where it sees **all** tags, stop the
+launch, then
+
+```bash
+python3 ~/cac_rover/testbot/scripts/calibrate_camera.py --camera-height 0.17   # measured, lens above the floor
+cd ~/ws && colcon build --packages-select cac_rover
+```
+
+It writes `config/camera_mount.yaml`, which the launch reads. Run it again after moving the camera or a tag.
+Tag positions and heights must still match `config/arena_testbot.yaml`.
+
 ## The course
 
 `config/arena_testbot.yaml`, about 4 x 3 m. With `flip_v: true` (your setting) its x, y and facing are used as they are:

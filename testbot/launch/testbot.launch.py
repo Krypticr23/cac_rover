@@ -20,6 +20,7 @@ the whole launch shuts down, which stops the wheels. A node that hangs, or a sen
 silent, is the bridge's job (guard:=true, see testbot_bridge.py).
 """
 
+import math
 import os
 import sys
 
@@ -40,7 +41,7 @@ SCRIPTS = os.path.join(TESTBOT, 'scripts')
 CONFIG = os.path.join(TESTBOT, 'config')
 
 sys.path.insert(0, SCRIPTS)
-from testbot_arena import MISSION_ARGS  # noqa: E402
+from testbot_arena import MISSION_ARGS, camera_mount  # noqa: E402
 
 FAKE_MOTOR_PORT, FAKE_SENSOR_PORT = 18888, 18889
 NAV2_NODES = ['controller_server', 'planner_server', 'behavior_server', 'bt_navigator']
@@ -120,9 +121,11 @@ def launch_setup(context):
     on = {k: switch(k, a[k]) for k in ('fake', 'mission', 'rviz', 'guard')}
 
     if on['fake']:
+        os.environ['TESTBOT_CAMERA_MOUNT'] = ''      # the fake camera is level and its tags upright
         motor_port, sensor_port = f'tcp://127.0.0.1:{FAKE_MOTOR_PORT}', f'tcp://127.0.0.1:{FAKE_SENSOR_PORT}'
         out = [SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST'),
                SetEnvironmentVariable('ROS_STATIC_PEERS', ''),
+               SetEnvironmentVariable('TESTBOT_CAMERA_MOUNT', ''),
                LogInfo(msg='fake:=true: no hardware; motor_port, sensor_port and camera_device are ignored'),
                script('fake_testbot', ['--motor-port', str(FAKE_MOTOR_PORT),
                                        '--sensor-port', str(FAKE_SENSOR_PORT)])]
@@ -133,7 +136,10 @@ def launch_setup(context):
             camera['device'] = a['camera_device']
         out = [script('webcam_node', **camera)]
 
-    urdf = xacro.process_file(os.path.join(TESTBOT, 'urdf', 'testbot.urdf.xacro')).toxml()
+    mount = camera_mount()
+    urdf = xacro.process_file(os.path.join(TESTBOT, 'urdf', 'testbot.urdf.xacro'), mappings={
+        'cam_roll': str(math.radians(mount['roll_deg'])), 'cam_pitch': str(math.radians(mount['pitch_deg'])),
+        'cam_height': str(mount['height'])}).toxml()
     out += [
         Node(package='robot_state_publisher', executable='robot_state_publisher', output='screen',
              on_exit=vital('robot_state_publisher'),
@@ -152,7 +158,8 @@ def launch_setup(context):
         *slam_toolbox(),
         *nav2(),
         shared('marker_localizer', image_topic='/camera/image_raw', camera_info_topic='/camera/camera_info',
-               imu_topic='/imu/data', tag_family='apriltag'),
+               imu_topic='/imu/data', tag_family='apriltag',
+               height_tol=0.25, tilt_tol=0.35),   # loose: a hand-mounted camera (shared default 0.12 m, 0.14 rad)
         shared('arena_keepout'),
         shared('safety_monitor', on_exit=vital('safety_monitor'), motion_source='scan', base_frame='base_footprint', imu_topic='/imu/data'),
         shared('trail_publisher'),

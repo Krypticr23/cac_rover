@@ -15,6 +15,7 @@ import math
 import os
 import sys
 
+import numpy as np
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -72,6 +73,18 @@ MARKERS = [(int(i), float(m['x']), float(m['y']), math.radians(m['facing_deg']))
            for i, m in sorted(COURSE['markers'].items()) if not m.get('placeholder')]
 
 
+# what scripts/calibrate_camera.py measured; TESTBOT_CAMERA_MOUNT='' switches it off (fake hardware)
+MOUNT_FILE = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'config', 'camera_mount.yaml')
+
+
+def camera_mount():
+    path = os.environ.get('TESTBOT_CAMERA_MOUNT', MOUNT_FILE)
+    if not path or not os.path.exists(path):
+        return {'roll_deg': 0.0, 'pitch_deg': 0.0, 'height': 0.10, 'tag_turns': {}}
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+
 # ------------------------------------------------------------------ overrides
 def _module(name):
     if SHARED_DIR not in sys.path:
@@ -122,7 +135,22 @@ def _loader_mission():
 def _marker_localizer():
     # face_off: the sim's tag stands 11 mm proud of its plate's centre; the yaml
     # positions are the printed face itself.
-    _module('marker_localizer').tag_corners_arena.__defaults__ = (0.0,)
+    ml = _module('marker_localizer')
+    ml.tag_corners_arena.__defaults__ = (0.0,)
+    mount = camera_mount()
+    turns = mount['tag_turns']
+    dz = mount.get('tag_centre_z', TAG_CENTRE_Z) - TAG_CENTRE_Z
+    init = ml.MarkerLocalizer.__init__
+
+    def turned(self):                    # a tag hung turned: its corners in the order the detector gives them
+        init(self)
+        for i, n in turns.items():
+            if i in self.tags:
+                self.tags[i] = np.roll(self.tags[i], -n, axis=0)
+        for i in self.tags:
+            self.tags[i] = self.tags[i] + [0.0, 0.0, dz]
+
+    ml.MarkerLocalizer.__init__ = turned
 
 
 def _autonomous_mission():

@@ -11,6 +11,11 @@
   <xacro:property name="wheelbase" value="0.20"/>     <!-- picture only -->
   <xacro:property name="clearance" value="0.01"/>     <!-- picture only: floor to body -->
 
+  <!-- from config/camera_mount.yaml when the camera has been calibrated -->
+  <xacro:arg name="cam_roll" default="0"/>
+  <xacro:arg name="cam_pitch" default="0"/>
+  <xacro:arg name="cam_height" default="0.10"/>
+
   <material name="body"><color rgba="0.2 0.4 0.8 0.8"/></material>
   <material name="dark"><color rgba="0.1 0.1 0.1 1"/></material>
 
@@ -85,7 +90,7 @@
   </link>
   <joint name="camera_joint" type="fixed">
     <parent link="base_link"/><child link="camera_link"/>
-    <origin xyz="0.12 0 ${0.10 - wheel_radius}"/>
+    <origin xyz="0.12 0 ${$(arg cam_height) - wheel_radius}" rpy="$(arg cam_roll) $(arg cam_pitch) 0"/>
   </joint>
 
   <!-- REP-103 optical: z forward, x right, y down -->
