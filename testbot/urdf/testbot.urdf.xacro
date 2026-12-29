@@ -1,0 +1,102 @@
+<?xml version="1.0"?>
+<!-- The small test bot (testbot/README.md). All joints fixed: no joint_state_publisher needed.
+     Sensor positions are given from base_footprint (the floor under the bot's middle). -->
+<robot name="testbot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:property name="length" value="0.30"/>
+  <xacro:property name="width" value="0.15"/>
+  <xacro:property name="height" value="0.10"/>
+  <xacro:property name="wheel_radius" value="0.025"/>
+  <xacro:property name="wheel_width" value="0.02"/>
+  <xacro:property name="track" value="0.10"/>
+  <xacro:property name="wheelbase" value="0.20"/>     <!-- picture only -->
+  <xacro:property name="clearance" value="0.01"/>     <!-- picture only: floor to body -->
+
+  <!-- from config/camera_mount.yaml when the camera has been calibrated -->
+  <xacro:arg name="cam_roll" default="0"/>
+  <xacro:arg name="cam_pitch" default="0"/>
+  <xacro:arg name="cam_height" default="0.10"/>
+
+  <material name="body"><color rgba="0.2 0.4 0.8 0.8"/></material>
+  <material name="dark"><color rgba="0.1 0.1 0.1 1"/></material>
+
+  <link name="base_footprint"/>
+
+  <!-- axle height -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 ${clearance + height / 2 - wheel_radius}"/>
+      <geometry><box size="${length} ${width} ${height}"/></geometry>
+      <material name="body"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${clearance + height / 2 - wheel_radius}"/>
+      <geometry><box size="${length} ${width} ${height}"/></geometry>
+    </collision>
+  </link>
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/><child link="base_link"/>
+    <origin xyz="0 0 ${wheel_radius}"/>
+  </joint>
+
+  <!-- The point Nav2 and the mission steer. This bot turns about its middle: no offset. -->
+  <link name="pivot_link"/>
+  <joint name="pivot_joint" type="fixed">
+    <parent link="base_footprint"/><child link="pivot_link"/>
+    <origin xyz="0 0 0"/>
+  </joint>
+
+  <xacro:macro name="wheel" params="name x y">
+    <link name="${name}_wheel">
+      <visual>
+        <origin rpy="${pi / 2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+        <material name="dark"/>
+      </visual>
+    </link>
+    <joint name="${name}_wheel_joint" type="fixed">
+      <parent link="base_link"/><child link="${name}_wheel"/>
+      <origin xyz="${x} ${y} 0"/>
+    </joint>
+  </xacro:macro>
+  <xacro:wheel name="front_left"  x="${wheelbase / 2}"  y="${track / 2}"/>
+  <xacro:wheel name="front_right" x="${wheelbase / 2}"  y="${-track / 2}"/>
+  <xacro:wheel name="rear_left"   x="${-wheelbase / 2}" y="${track / 2}"/>
+  <xacro:wheel name="rear_right"  x="${-wheelbase / 2}" y="${-track / 2}"/>
+
+  <!-- yaw 0: the sensor node already applies the calibrated mirror and yaw to /scan -->
+  <link name="lidar_link">
+    <visual>
+      <geometry><cylinder radius="0.035" length="0.02"/></geometry>
+      <material name="dark"/>
+    </visual>
+  </link>
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/><child link="lidar_link"/>
+    <origin xyz="0 0 ${0.12 - wheel_radius}"/>
+  </joint>
+
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/><child link="imu_link"/>
+    <origin xyz="0 0 0.03"/>
+  </joint>
+
+  <!-- 0.12 ahead, 0.10 above the floor, level -->
+  <link name="camera_link">
+    <visual>
+      <geometry><box size="0.02 0.03 0.03"/></geometry>
+      <material name="dark"/>
+    </visual>
+  </link>
+  <joint name="camera_joint" type="fixed">
+    <parent link="base_link"/><child link="camera_link"/>
+    <origin xyz="0.12 0 ${$(arg cam_height) - wheel_radius}" rpy="$(arg cam_roll) $(arg cam_pitch) 0"/>
+  </joint>
+
+  <!-- REP-103 optical: z forward, x right, y down -->
+  <link name="camera_optical_frame"/>
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link"/><child link="camera_optical_frame"/>
+    <origin rpy="${-pi / 2} 0 ${-pi / 2}"/>
+  </joint>
+</robot>

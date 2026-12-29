@@ -1,0 +1,22 @@
+# Scaled-down competition course in a room, for the small test bot (robot.yaml bots.testbot, docs/TESTBOT.md).
+# LAYOUT FRAME: origin = the start corner, x to the right (towards excavation), y DOWN (towards dump), metres; heading 0 = +x, 90 = down.
+# Tags only in the start zone; no rock list; the walls are not assumed (world.kind learned), so the room may be bigger than `arena`.
+arena: {width: 4.0, height: 3.0}          # smallest floor the course needs; only the picture and the simulator use it
+zones:
+  start: {x: 0.0, y: 0.0, w: 1.0, h: 1.0, color: "#2e7d32", label: "Starting zone"}
+  excavation: {x: 2.7, y: 0.2, w: 0.6, h: 0.6, color: "#8d6e63", label: "Excavation"}
+  dump: {x: 0.3, y: 1.8, w: 0.6, h: 0.5, color: "#546e7a", label: "Dump"}
+berm: {x: 0.3, y: 1.8, w: 0.6, h: 0.5}    # picture only
+origin_marker: {x: 0.0, y: 0.0}
+start_pose: {x: 0.5, y: 0.5, heading_deg: 0.0, sigma_m: 0.15, sigma_deg: 10.0}
+# EDIT to your tape: centre of each tag (x, y), the way it FACES, height of its centre. size_m = outer black square.
+markers:
+  0: {x: 0.05, y: 0.25, facing_deg: 0.0,  center_z: 0.12, size_m: 0.18, sigma_m: 0.03}     # faces excavation
+  1: {x: 0.047, y: 0.946, facing_deg: 0.7,  center_z: 0.12, size_m: 0.18, sigma_m: 0.03}     # faces excavation
+  2: {x: 0.591, y: -0.094, facing_deg: 90.7, center_z: 0.12, size_m: 0.18, sigma_m: 0.03}     # faces dump
+  # CALIBRATE: tag 3 (the owner adds it beside tag 2). The place below is made up and NOT used (placeholder) until 'Calibrate tags' measures it.
+  # Pairs 0+1 and 2+3: robot.yaml bots.testbot.ekf.tag_pairs.
+  3: {x: 1.29, y: -0.094, facing_deg: 90.7, center_z: 0.12, size_m: 0.18, sigma_m: 0.30, placeholder: true}     # faces dump  CALIBRATE
+boxes: []
+obstacles: []
+tasks: {}
