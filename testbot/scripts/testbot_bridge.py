@@ -42,6 +42,7 @@ without looking at its age, so a dead node or a silent sensor leaves them drivin
 blind. No motion here unless all of these are fresh:
   /scan scan_timeout, /imu/data imu_timeout, /odometry/filtered odom_timeout,
   TF odom -> base_footprint odom_timeout, TF map -> odom tf_timeout,
+  /camera/camera_info camera_timeout (only once seen, unless camera_required),
   TF arena -> map tf_timeout, but only once it has been seen: the mission turns
   to FIND the tags before it exists, and Nav2 alone does not need it. After that
   it must keep coming, because without it the arena pose freezes.
@@ -52,6 +53,7 @@ On a stop the command is forgotten and /cmd_vel is dropped until everything was
 fresh for guard_settle s. If the outage lasted longer than guard_latch s and
 something wanted to move before or during it, the stop is LATCHED until /estop true, then
 false: by then the mission may have timed out of its leg and moved on.
+An outage of the camera alone (it drops off USB) latches only after camera_latch s.
 
 FRONT STOP (front_stop m, 0 = off; works without the guard too). Forward speed is
 removed (turning and reversing stay) while a fresh /scan has a return between the
@@ -74,7 +76,7 @@ import rclpy  # noqa: E402
 from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.executors import ExternalShutdownException  # noqa: E402
 from rclpy.qos import QoSProfile, ReliabilityPolicy  # noqa: E402
-from sensor_msgs.msg import Imu, LaserScan  # noqa: E402
+from sensor_msgs.msg import CameraInfo, Imu, LaserScan  # noqa: E402
 from tf2_msgs.msg import TFMessage  # noqa: E402
 
 from rover_bridge import RoverBridge, serial  # noqa: E402
@@ -95,6 +97,7 @@ DEFAULTS = {
     'pwm_limit': 255,
 }
 
+CAMERA = '/camera/camera_info'
 STEP = 0.02                      # s, resolution of the pulse edges
 BOARD_TIMEOUT = 0.3              # s, the firmware's own stop
 NOSE, HALF_W = 0.15, 0.075       # m, the body from the LiDAR (over the middle of the bot)
@@ -266,9 +269,15 @@ class TestbotBridge(RoverBridge):
         self.guard_latch = float(p('guard_latch', 5.0).value)
         self.front_stop = float(p('front_stop', 0.12).value)
         self.front_margin = float(p('front_margin', 0.02).value)
+        camera = float(p('camera_timeout', 2.0).value)
+        self.camera_latch = float(p('camera_latch', 30.0).value)
+        optional = ('TF arena->map',)
+        if not bool(p('camera_required', False).value):     # teleop needs no camera: it counts once seen
+            optional += (CAMERA,)
         self.guard = Guard({'/scan': self.scan_timeout, '/imu/data': imu, '/odometry/filtered': odom,
-                            'TF odom->base_footprint': odom, 'TF map->odom': tf, 'TF arena->map': tf},
-                           optional=('TF arena->map',))
+                            'TF odom->base_footprint': odom, 'TF map->odom': tf, 'TF arena->map': tf,
+                            CAMERA: camera}, optional=optional)
+        self.camera_only = False         # nothing but the camera was missing during this outage
         now = time.monotonic()
         self.blind = ['starting'] if self.guard_on else []     # why motion is refused now
         self.blind_t0 = self.blind_last = now                  # first and latest unhealthy moment
@@ -284,6 +293,7 @@ class TestbotBridge(RoverBridge):
             self.create_subscription(Odometry, '/odometry/filtered',
                                      lambda m: self.note('/odometry/filtered', m.header), newest)
             self.create_subscription(TFMessage, '/tf', self.on_tf, 100)
+            self.create_subscription(CameraInfo, CAMERA, lambda m: self.note(CAMERA, m.header), newest)
         else:
             self.get_logger().warn('guard:=false: the wheels turn even with every sensor dead')
 
@@ -333,15 +343,18 @@ class TestbotBridge(RoverBridge):
         if bad:
             if not self.blind:
                 self.blind_t0, self.wanted = now, self.moving_now()
+                self.camera_only = True
                 self.halt()
                 self.get_logger().error('GUARD STOP: ' + ', '.join(bad))
                 self.blind = bad
                 self.status()
             self.blind, self.blind_last = bad, now
+            self.camera_only = self.camera_only and all(x.startswith(CAMERA) for x in bad)
         elif self.blind and now - self.blind_last >= self.guard_settle:
             outage = self.blind_last - self.blind_t0
             self.blind = []
-            if self.was_ok and self.wanted and outage > self.guard_latch:
+            latch = self.camera_latch if self.camera_only else self.guard_latch
+            if self.was_ok and self.wanted and outage > latch:
                 self.latched = True
                 self.get_logger().error(f'GUARD LATCHED after {outage:.0f} s blind: sensors are back, but the '
                                         'wheels stay off until /estop true, then false (stop the mission first)')

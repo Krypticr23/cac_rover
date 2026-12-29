@@ -139,7 +139,8 @@ def launch_setup(context):
              on_exit=vital('robot_state_publisher'),
              parameters=[{'robot_description': urdf}]),
         script('testbot_bridge', on_exit=vital('testbot_bridge'), port=motor_port,
-               guard=str(on['guard']).lower(), front_stop=float(a['front_stop'])),
+               guard=str(on['guard']).lower(), camera_required=str(on['mission']).lower(),
+               front_stop=float(a['front_stop'])),
         # README "Calibration"; self_sectors: bearing deg, half width deg, max m of each part of the bot
         script('sensor_bridge', on_exit=vital('sensor_bridge'), port=sensor_port,
                lidar_mirror='true', lidar_yaw_deg=8.0,

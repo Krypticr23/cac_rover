@@ -4,7 +4,8 @@ Runs the repo's tag localizer, safety monitor, Nav2 and drive-only mission on th
 [diganta121/webots_test_rover](https://github.com/diganta121/webots_test_rover/tree/nav/realsense-explorer), with no RealSense.
 The computer is the Ubuntu 24.04 / ROS 2 Jazzy laptop.
 
-**Status: tested only against the fake hardware on this laptop; never run on the bot.**
+**Status: full mission tested only against the fake hardware. On the bot, sensors and the motor link have been
+checked once; the wheels have not yet been driven successfully.**
 
 ## Setup and build
 
@@ -41,6 +42,64 @@ Tests (from the repo root, no hardware):
 ```bash
 python3 -m pytest testbot/tests -q
 ```
+
+## Run with teleop
+
+**Stop any other robot stack first.** The test repo's `rover.sh` uses the same boards, topic names and TF frames, so
+the two cannot run together (the sign is a flood of `TF_OLD_DATA` warnings):
+
+```bash
+cd ~/webots_test_rover/caterpillar_autonomy && bash scripts/rover.sh down
+```
+
+Put the **wheels off the ground**, plug in the sensor board (USB) and switch the motor battery on. No camera is
+needed for teleop; the camera node's error can be ignored.
+
+Terminal 1, the bot (wait for `guard: all inputs fresh, motion allowed`):
+
+```bash
+cd ~/ws && source install/setup.bash
+ros2 launch cac_rover testbot.launch.py
+```
+
+Terminal 2, the keyboard (keep this terminal focused and hold a key):
+
+```bash
+source /opt/ros/jazzy/setup.bash
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p speed:=0.1 -p turn:=1.0
+```
+
+`i` forward, `,` backward, `j` left, `l` right, `k` stop. Letting go stops the wheels after about 0.5 s. `q` and `w`
+raise the speed.
+
+Terminal 3, emergency stop (type it in advance; `data: false` releases it):
+
+```bash
+source /opt/ros/jazzy/setup.bash
+ros2 topic pub --once /estop std_msgs/msg/Bool '{data: true}'
+```
+
+### If the wheels do not move
+
+```bash
+ros2 topic echo /rover/status --once
+```
+
+| Status starts with | Meaning |
+|---|---|
+| `GUARD STOP: ...` | a sensor or transform is missing; it names which |
+| `GUARD LATCHED` | send `/estop` true, then false |
+
+To check wheel directions without the sensor board, **with raised wheels only** (no sensor checks, no front stop):
+
+```bash
+ros2 launch cac_rover testbot.launch.py guard:=false front_stop:=0
+```
+
+**Open problem (seen on the bot):** the sensor board sometimes sends nothing after connecting to Wi-Fi. The sensor
+bridge then reopens the port every 5 s of silence, which restarts the board, so it loops
+(`SENSOR_BOARD_BOOT ... no data for 5 s; retrying`) and the guard reports `/scan never seen`. The cause is not known
+yet.
 
 ## Hardware, one step at a time
 
@@ -114,6 +173,7 @@ once, and ignores `/cmd_vel`, when one of these is older than its limit. The rea
 | `/imu/data` | 0.3 s (`imu_timeout`) |
 | `/odometry/filtered`, TF `odom -> base_footprint` | 0.5 s (`odom_timeout`) |
 | TF `map -> odom` | 0.8 s (`tf_timeout`) |
+| `/camera/camera_info` | 2.0 s (`camera_timeout`). Required with `mission:=true`, otherwise only after it was seen once |
 | TF `arena -> map` | 0.8 s (`tf_timeout`), only after it was seen once: the mission has to turn to find the tags first |
 
 - Short outage: motion resumes by itself after everything was fresh for 1 s (`guard_settle`), with the next `/cmd_vel`.
@@ -122,6 +182,9 @@ once, and ignores `/cmd_vel`, when one of these is older than its limit. The rea
   send `/estop` true, then false; the bot then moves at once.
 - If the bridge, sensor bridge, EKF, slam_toolbox, robot_state_publisher or safety monitor exits, the whole launch
   shuts down and the wheels stop.
+- Camera dropout (it falls off USB now and then): the wheels pause, the camera node reopens it every second, and
+  motion resumes by itself. Only after 30 s (`camera_latch`) does the stop latch. The mission's own timeouts keep
+  running during a pause. If the kernel cannot enumerate the camera any more, unplug it and plug it back in.
 - `guard:=false` (launch argument) switches the age checks off.
 
 **Front stop.** Forward motion is blocked while the LiDAR sees something within 0.12 m of the nose (`front_stop:=...` in

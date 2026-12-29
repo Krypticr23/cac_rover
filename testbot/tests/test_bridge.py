@@ -11,7 +11,7 @@ import rclpy
 from builtin_interfaces.msg import Time
 from geometry_msgs.msg import TransformStamped, Twist
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import Imu, LaserScan
+from sensor_msgs.msg import CameraInfo, Imu, LaserScan
 from std_msgs.msg import Bool
 from tf2_msgs.msg import TFMessage
 
@@ -273,6 +273,7 @@ def test_no_board_does_not_block():
 
 # ---------------------------------------------------------------- guard
 IMU, SCAN, FILT = '/imu/data', '/scan', '/odometry/filtered'
+CAM = '/camera/camera_info'
 ODOM_TF, MAP_TF, ARENA_TF = 'TF odom->base_footprint', 'TF map->odom', 'TF arena->map'
 RATES = {IMU: 50, SCAN: 6, FILT: 30, ODOM_TF: 30, MAP_TF: 20}        # Hz, as measured on the fake stack
 
@@ -299,6 +300,10 @@ class Stack:
             m = Imu()
             m.header.stamp = self.stamp()
             n.note(IMU, m.header)
+        elif name == CAM:
+            m = CameraInfo()
+            m.header.stamp = self.stamp()
+            n.note(CAM, m.header)
         elif name == FILT:
             m = Odometry()
             m.header.stamp = self.stamp()
@@ -427,6 +432,23 @@ def test_guard_idle_outage_does_not_latch(guarded):
     s.dead = set()
     s.run(1.6)
     assert not node.refusal()
+
+
+@pytest.mark.parametrize('camera_latch, latched', [(30.0, False), (1.0, True)])
+def test_guard_pauses_for_a_camera_dropout(guarded, camera_latch, latched):
+    node, board = guarded
+    node.guard_latch, node.camera_latch = 1.0, camera_latch
+    s = Stack(node)
+    s.rates[CAM] = 15
+    s.run(1.6)
+    s.run(0.5, cmd=(0.05, 0.0))
+    assert board.drives() and not node.refusal()
+    s.dead = {CAM}
+    assert s.run(3.0, cmd=(0.05, 0.0), stop_when=node.refusal)
+    s.run(1.5, cmd=(0.05, 0.0))                          # longer than guard_latch
+    s.dead, t0 = set(), time.monotonic()
+    s.run(2.0, cmd=(0.05, 0.0))
+    assert node.latched == latched and board.drives(t0) != latched
 
 
 # ---------------------------------------------------------------- front stop
