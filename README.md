@@ -65,6 +65,8 @@ After every `git pull`, build first:
 | `CAMERA_HEIGHT`, `CAMERA_PITCH` | the front camera's mount; measure again if it moved |
 | `LIDAR`, `REAR_CAMERA` | `off` / `assist` / `full`; the rear webcam's `/dev/v4l/by-id/...` |
 | `ARM`, `ARM_PORT` | `true` = dig with the arm, on that USB board; `false` = wheels only |
+| `SCOOPS` | recorded scoops per trip, about 40 s each |
+| `GATE_OPEN`, `GATE_CLOSED` | gate servo angles, 0..180; empty = the gate does not move and nothing is unloaded |
 | `EXTRA` | any other launch argument |
 
 ```
@@ -110,44 +112,46 @@ Run RViz on a laptop with the same `ROS_DOMAIN_ID`, not on the Jetson
 
 ### The 4-servo arm (`arm:=servo`)
 
-The rebuilt robot (BOT_URDF): four 270 deg PWM servos (`arm_yaw`, `arm_shoulder`, `arm_elbow`,
-`arm_wrist`) driven by the package in `bot_arm/` (its README: wiring, zeroing, trims, poses).
-`jetson_setup.sh` links `bot_arm/` into `~/cac_ws/src` and builds it with `cac_rover`.
+The rebuilt robot (BOT_URDF): four 270 deg PWM servos. `bot_arm/` holds its 3D model (and the sim's
+servo driver; that driver does not speak to the real arm board).
 
-The arm's ESP32 runs the team's sketch `caterpillar_arm/Rover_Esp32/ESP32_2_Servos_Only`
-(yaw GPIO26, shoulder 25, elbow 14, scoop 13, gate 27). `bot_arm`'s `esp32_arm` backend, the
-default, speaks its protocol. `caterpillar_arm/` also holds the team's arm window, browser page
-and recorded motions.
+The mission plays the **team's recorded motions** with the team's own code: `caterpillar_arm/`
+is a copy of Caterpillar_2027's `arm` branch, and `scripts/arm_motions.py` runs its player. The
+arm's ESP32 runs its sketch `ESP32_2_Servos_Only` (yaw GPIO26, shoulder 25, elbow 14, scoop 13,
+gate 27).
+
+| When | Recording (`caterpillar_arm/Arm_GUI/motions/`) |
+|---|---|
+| driving, looking | `Home Position` (folded) |
+| at the pile, `SCOOPS` times | `Scoop 1`, `Dumping`, `Intermediate position` |
+| unloading | `Intermediate position`, then the gate opens |
+
+To change how it digs, record over those files with the arm window; no code to touch.
 
 ```bash
-# 1. no hardware: the arm driver against a simulated board (about 40 s, must end ARM BRIDGE OK)
+# 1. no hardware: the player against a simulated board (about 50 s, must end ARM BRIDGE OK)
 python3 ~/cac_rover/scripts/arm_bridge_check.py
 # 2. find the arm board (the drive board is a different one)
 ls /dev/serial/by-id
-# 3. the arm alone, slider panel and RViz. Hold the arm straight out in front first
-ros2 launch bot_arm arm.launch.py backend:=esp32_arm port:=/dev/serial/by-id/...
-# 4. the digging mission: ARM=true and ARM_PORT in run_rover.sh, or by hand:
-ros2 launch cac_rover rover_autonomy.launch.py arm:=servo arm_port:=/dev/serial/by-id/... mission:=true
-# the team's own window instead (not at the same time: one program per USB port)
+# 3. the arm window: try each recording, find the gate angles (GATE page). Close it afterwards:
+#    only one program can hold the USB port
 python3 ~/cac_rover/caterpillar_arm/Arm_GUI/arm_gui.py          # --demo = no arm
+# 4. the mission: set ARM, ARM_PORT, GATE_OPEN, GATE_CLOSED in run_rover.sh, or by hand
+ros2 launch cac_rover rover_autonomy.launch.py arm:=servo arm_port:=/dev/serial/by-id/... \
+    gate_open:=... gate_closed:=... scoops:=1 curls:=2 mission:=true
 ```
 
 **Before the first mission with the arm:**
-- **It jumps.** On the first move after power-up the board snaps the arm straight out in front
-  and the gate to 90 deg. Hold the arm there and keep hands clear.
-- **Check the directions** one joint at a time at low speed (step 3). They come from the team's
-  drawing settings; the yaw direction is the least certain. Fix a wrong one in
-  `bot_arm/config/profile_esp32_arm.yaml` (bot_arm README, "The real arm board").
-- **Set the gate angles** there too (`gate: closed_deg, open_deg`). Until both are set the gate
-  does not move and the hopper cannot unload.
+- **It jumps.** On the first move after power-up the arm goes straight out to the rover's RIGHT
+  at once, then folds. Keep 0.6 m clear on that side.
+- **Check that `Scoop 1` digs in FRONT of the rover.** The mission stops with the pile face
+  `dig_ahead` (0.40 m) ahead of the rover's centre and counts on the scoop sweeping 0.38-0.61 m
+  ahead. That comes from the recording and the CAD, not from a measurement: tape it, and change
+  `dig_ahead:=` if it differs.
 - **No overload protection** in this sketch: cut the servo supply if a servo jams.
 
-The mission uses poses inside the arm's measured limits. If the board goes silent or restarts,
-the arm driver stops sending and the mission stops the rover. Not run on the real arm yet.
-
-`arm:=false` (the default) is the wheels-only mission. Other arguments: `arm_backend`
-(`esp32_arm`, or `none` / `serial` / `pca9685`), `arm_start_pose` (empty = no move until the
-first command), `arm_gui`, `scoops` (per cycle, default 2), `curls` (per stop, default 3).
+If the arm board is missing, restarts or is unplugged, the mission stops the rover. Not run as
+a mission on the real arm yet.
 
 ### Autonomy changes in this branch (from the cac_sim servo test suites)
 

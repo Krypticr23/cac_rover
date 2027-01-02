@@ -11,8 +11,7 @@ team's ESP32 drive link, on the wall clock.
 
     # 2. the mission, wheels only (no arm on the link): anchor, Nav2 legs, pile finder
     ros2 launch cac_rover rover_autonomy.launch.py ... mission:=true
-    # ... with the 4-servo arm (bot_arm; zero and trim it first, bot_arm README):
-    #     dig, curl, dump into the hopper, carry, unload, as autonomy.launch.py arm:=servo
+    # ... with the arm, playing the team's recorded motions (arm_motions.py):
     ros2 launch cac_rover rover_autonomy.launch.py ... arm:=servo \\
         arm_port:=/dev/serial/by-id/... mission:=true
     # ... the same, with no pile built: face x 7.6, lane y 2.5 (arena metres)
@@ -32,13 +31,10 @@ What runs
   arena_keepout.py       the wall band as obstacles, arena frame
   safety_monitor.py      stuck / tilt / localisation jumps -> /safety/status
   autonomous_mission.py  mission:=true only; --real --drive-only (see its docstring),
-                         or --real --arm servo with arm:=servo
-  bot_arm servo_driver   arm:=servo only: /arm/pose -> the 4 servos (arm_backend,
-                         arm_port); publishes the arm joints on /joint_states for the
-                         URDF. Default backend esp32_arm = the team's arm board
-                         (ESP32_2_Servos_Only). The hopper GATE is its 5th servo: it
-                         moves only once its angles are set in bot_arm
-                         config/profile_esp32_arm.yaml
+                         or --real --arm motions with arm:=servo
+  arm_motions.py         arm:=servo only: plays the team's recorded motions (caterpillar_arm)
+                         on the arm board (arm_port); publishes the arm joints for the URDF,
+                         and moves the hopper gate once gate_open / gate_closed are given
 
 Defaults (2026-12-21): the camera does the work, the lidar only backs it up
 (lidar:=assist; the 2027 wall rule, see depth_wall_mask.py): wheel odometry
@@ -178,26 +174,22 @@ def launch_setup(context):
                                        '-p', f'frame_every:={a["frame_every"]}'],
                                   name='run_logger', output='screen'))
     servo = a['arm'] == 'servo'
-    if servo and a['arm_backend'] == 'esp32_arm':
+    if servo:
+        # the team's recorded motions through the team's own link code (arm_motions.py); its
+        # /joint_states moves the arm in rover_real's cac_bot arm:=servo model
         if not a['arm_port']:
             raise RuntimeError('arm:=servo needs arm_port:= the ARM board (ls /dev/serial/by-id). '
                                'The drive board is a different one.')
-        # driver and mission must use the same poses: those within the real arm's limits
-        out.append(SetEnvironmentVariable('BOT_ARM_PROFILE', 'esp32_arm'))
-    if servo:
-        # the arm's servo driver (bot_arm), real hardware: no robot_state_publisher of its
-        # own (rover_real's publishes cac_bot arm:=servo; the driver's /joint_states moves it)
-        out.append(IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(get_package_share_directory('bot_arm'),
-                                                       'launch', 'arm.launch.py')),
-            launch_arguments={'sim': 'false', 'rsp': 'false', 'rviz': 'false', 'gui': a['arm_gui'],
-                              'backend': a['arm_backend'], 'port': a['arm_port'],
-                              'start_pose': a['arm_start_pose']}.items()))
+        gate = [float(a[k] or -1) for k in ('gate_open', 'gate_closed')]
+        out.append(ExecuteProcess(cmd=[py, os.path.join(scripts, 'arm_motions.py'), '--ros-args',
+                                       '-p', f"port:={a['arm_port']}",
+                                       '-p', f'gate_open:={gate[0]}', '-p', f'gate_closed:={gate[1]}'],
+                                  name='arm_motions', output='screen'))
     if a['mission'].lower() == 'true':
         cmd = [py, os.path.join(scripts, 'autonomous_mission.py'), '--real',
                '--cycles', a['cycles'], '--time-limit', a['time_limit']]
         if servo:
-            cmd += ['--arm', 'servo', '--scoops', a['scoops'], '--curls', a['curls']]
+            cmd += ['--arm', 'motions', '--dig-ahead', a['dig_ahead'], '--scoops', a['scoops'], '--curls', a['curls']]
         else:
             cmd += ['--drive-only', '--scoops', '1',
                     '--nose', a['nose'], '--body', a['body'], '--face-gap', a['face_gap'], '--berm-gap', a['berm_gap']]
@@ -279,13 +271,12 @@ def generate_launch_description():
                         'the mean measured cycle + 25 s fits before time_limit - 20 s. 1 for a first test'),
         arg('arm', default_value='false',
             description='false: no arm (the drive-only mission); servo: the 4-servo arm '
-                        '(BOT_URDF), bot_arm drives it and the mission digs with it'),
-        arg('arm_backend', default_value='esp32_arm',
-            description='arm:=servo: esp32_arm (the real arm board) | none | serial | pca9685'),
+                        "(BOT_URDF): the mission digs with the team's recorded motions"),
         arg('arm_port', default_value='', description='arm:=servo: the ARM board, /dev/serial/by-id/...'),
-        arg('arm_start_pose', default_value='',
-            description='arm:=servo: pose to move to at start (empty = servos limp until the first command)'),
-        arg('arm_gui', default_value='false', description='arm:=servo: bot_arm slider panel (needs a display)'),
+        arg('gate_open', default_value='', description='arm:=servo: gate servo degrees when open (empty = gate not moved)'),
+        arg('gate_closed', default_value='', description='arm:=servo: gate servo degrees when closed'),
+        arg('dig_ahead', default_value='0.40',
+            description='arm:=servo: m from base_footprint to the pile face when the recorded scoop is played'),
         arg('scoops', default_value='2', description='arm:=servo: scoops per cycle'),
         arg('curls', default_value='3', description='arm:=servo: dig-curl-dump repeats per dig stop'),
         arg('body', default_value='0.28,-0.28,0.385,-0.385',

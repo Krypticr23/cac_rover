@@ -304,14 +304,17 @@ class PileFinder:
 class AutoLoader(L.Loader):
     """The Loader, seeing itself through TF (arena frame) and travelling with Nav2."""
 
-    def __init__(self, sim_time=True, drive_only=False, servo=False):
+    def __init__(self, sim_time=True, drive_only=False, servo=False, motions=False):
         super().__init__(sim_time)
         self.drive_only = drive_only
         self.servo = servo
+        self.motions = motions      # servo arm, moved by the team's recorded motions (arm_motions.py)
         # arm "angles" dig() and the carry use: lift radians (CAD arm) or bot_arm pose names
         # servo: drive TUCKED (inside the chassis width), look at and work the pile in carry
         self.TRAVEL, self.CARRY = (('tuck', 'carry') if servo else (L.TRAVEL_Q, L.CARRY_Q))
         self.LOOK = self.CARRY if servo else self.TRAVEL
+        if motions:
+            self.TRAVEL = self.CARRY = self.LOOK = HOME
         self.bucket_len = None if servo else (L.bucket_length() if not drive_only else None)
         self.lane_off = 0.0
         self.curls, self.curl_step = 1, 0.05     # servo: curl-dumps per dig stop, m further each
@@ -321,6 +324,11 @@ class AutoLoader(L.Loader):
             self.arm_status = {}
             self.pose_pub = self.create_publisher(String, '/arm/pose', 10)
             self.create_subscription(String, '/arm/status', self.on_arm_status, 10)
+            self.status_t = 0.0
+        if motions:
+            self.q, self.n_motion = None, 0             # where the arm is: unknown
+            self.motion_pub = self.create_publisher(String, '/arm/motion', 10)
+        elif servo:
             from ament_index_python.packages import get_package_prefix
             sys.path.insert(0, os.path.join(get_package_prefix('bot_arm'), 'lib', 'bot_arm'))
             import servo_lib            # noqa: E402
@@ -578,7 +586,7 @@ class AutoLoader(L.Loader):
         super().send_arm()
 
     def on_arm_status(self, m):
-        self.arm_status = json.loads(m.data)
+        self.arm_status, self.status_t = json.loads(m.data), time.time()
 
     def arm_to(self, q, secs):
         if self.drive_only:         # no arm on the link: nothing to wait for
@@ -587,6 +595,32 @@ class AutoLoader(L.Loader):
         if self.servo:
             return self.servo_to(q)
         super().arm_to(q, secs)
+
+    def play(self, name, timeout=60.0):
+        """One recorded motion, start to end. ArmLost if it fails: the arm is then somewhere
+        unknown, and driving on could drag it."""
+        # the recordings start where the one before ends: home - intermediate - scoop - dump - intermediate
+        if name in (HOME, SCOOP) and self.q not in (INTERMEDIATE, None) or name == DUMP and self.q != SCOOP:
+            if name == DUMP:
+                raise ArmLost(f'{DUMP} only follows {SCOOP}, the arm is at {self.q}')
+            self.play(INTERMEDIATE)
+        self.n_motion += 1
+        t0, sent = self.now(), -1e9
+        while self.now() - t0 < timeout:
+            st = self.arm_status
+            if time.time() - self.status_t > 3.0:
+                raise ArmLost('the arm node is silent')
+            if st.get('n') == self.n_motion:
+                if st['state'] == 'failed':
+                    raise ArmLost(st['error'])
+                if st['state'] == 'done':
+                    self.q = name
+                    return True
+            elif self.now() - sent > 1.0:
+                self.motion_pub.publish(String(data=f'{self.n_motion} {name}'))
+                sent = self.now()
+            time.sleep(0.05)
+        raise ArmLost(f'{name}: not finished in {timeout:.0f} s')
 
     SERVO_SETTLE = 0.4      # s after a no-feedback servo's command reaches the pose
 
@@ -602,6 +636,8 @@ class AutoLoader(L.Loader):
         40 s, found 2026-12-21 before the first run on the robot.)"""
         if name == self.q:
             return True
+        if self.motions:
+            return self.play(name)
         hops = servo_route(self.q, name)
         if hops is None:
             self.event('arm', f'no checked route {self.q} -> {name}')
@@ -1078,6 +1114,10 @@ def measure_face(node, lane_y, secs=2.0):
     return float(np.percentile(xs, 10)), None
 
 
+# --arm motions: the team's recordings (caterpillar_arm/Arm_GUI/motions), by file name
+HOME, INTERMEDIATE, SCOOP, DUMP = 'Home Position', 'Intermediate position', 'Scoop 1', 'Dumping'
+
+
 class ArmLost(Exception):
     """The arm driver is not there, or its board went silent or restarted."""
 
@@ -1148,6 +1188,15 @@ def _dig(node, pile, scoops, q_dig, reach, push, log, fits=None):
             break
         if node.drive_only:
             return drive_only_dig_stop(node, lane, face)
+        if node.motions:
+            if not motion_dig_stop(node, drive, face, k):
+                break
+            done += 1
+            if node.jumps() > j0:
+                continue
+            node.straight(BACK_V, drive, lambda p: p[0] <= face - 1.15, timeout=15)
+            scoop_s = node.now() - t_scoop
+            continue
         x_app = face - 0.15 - reach - node.bucket_len
         node.arm_to(node.CARRY, 2.0)
         if node.pose[0] > x_app:
@@ -1191,6 +1240,31 @@ def _dig(node, pile, scoops, q_dig, reach, push, log, fits=None):
         node.straight(BACK_V, drive, lambda p: p[0] <= face - 1.15, timeout=15)
         scoop_s = node.now() - t_scoop
     return done
+
+
+def motion_dig_stop(node, lane, face, k):
+    """--arm motions: stop with the pile face dig_ahead from base_footprint, then the team's
+    Scoop 1 + Dumping, --curls times, each curl_step further in. The rover stands still while
+    the arm moves: the recorded scoop itself sweeps 0.38 -> 0.61 m ahead along the ground."""
+    for c in range(node.curls):
+        x = face - node.dig_ahead + c * node.curl_step
+        if c == 0 and node.pose[0] > x:
+            node.straight(BACK_V, lane, lambda p: p[0] <= x, timeout=20)
+        why = node.straight(0.15, lane, lambda p: p[0] >= x, timeout=30, stall=(1.5, 0.02) if c else None)
+        if why == 'safety':
+            node.straight(BACK_V, lane, lambda p, x0=node.pose[0]: p[0] <= x0 - 0.3, timeout=10)
+            node.event('dig', f'approach stopped by safety at x {node.pose[0]:.2f}')
+            break
+        node.stop()
+        node.arm_to(SCOOP, 0)
+        node.arm_to(DUMP, 0)
+        node.arm_to(INTERMEDIATE, 0)
+        node.event('dig', f'scoop {k + 1}, recorded scoop {c + 1}/{node.curls} at x {node.pose[0]:.2f}, face {face:.2f}')
+    else:
+        c += 1
+    node.straight(BACK_V, lane, lambda p: p[0] <= face - 0.8, timeout=15)
+    node.arm_to(HOME, 0)
+    return c > 0
 
 
 def drive_only_dig_stop(node, lane, face):
@@ -1273,7 +1347,7 @@ def carry_and_unload(node, strip_y, log):
     node.event('unload', f'at ({node.pose[0]:.2f}, {node.pose[1]:.2f}), drop line x '
                          f'{node.pose[0] - CM.gate_reach() - CM.GATE_DROP:.2f}')
     if node.servo:
-        node.arm_to('lift', 0)      # arm back over the hopper, clear of the stream (tuck is in it)
+        node.arm_to(INTERMEDIATE if node.motions else 'lift', 0)      # arm back over the hopper, clear of the stream (tuck is in it)
     node.gate = L.GATE_OPEN
     node.sleep(2.0)
     x_open = node.pose[0]
@@ -1329,26 +1403,32 @@ def main():
     ap.add_argument('--curls', type=int, default=3,
                     help='--arm servo: dig-curl-dump repeats at each dig stop, each pushing --curl-step further')
     ap.add_argument('--curl-step', type=float, default=0.05)
-    ap.add_argument('--arm', default='cad', choices=['cad', 'servo'],
-                    help='cad: the lift-arm bucket; servo: the 4-servo arm via bot_arm (see the docstring)')
+    ap.add_argument('--arm', default='cad', choices=['cad', 'servo', 'motions'],
+                    help='cad: the lift-arm bucket; servo: the 4-servo arm via bot_arm (see the docstring); '
+                         'motions: the same arm with the team\'s recorded motions (arm_motions.py)')
+    ap.add_argument('--dig-ahead', type=float, default=0.40,
+                    help='--arm motions: m, base_footprint to the pile face when scooping')
     ap.add_argument('--pile', default='', metavar='X,Y', help='skip the pile search: face x, lane y (arena)')
     args = ap.parse_args()
     if args.deadline is None:
         args.deadline = args.time_limit - 20.0
-    servo = args.arm == 'servo' and not args.drive_only
+    motions = args.arm == 'motions' and not args.drive_only
+    servo = args.arm in ('servo', 'motions') and not args.drive_only
     if args.drive_only:
         q_dig = reach = None        # no arm: drive_only_dig_stop() uses the chassis nose
     elif servo:
         L.use_model('cac_bot', 'front')                 # chassis, hopper and gate are cac_bot's
         q_dig = 'dig'
-        reach, s_len, s_off, s_front = servo_geometry()
+        # motions: the scoop's centre line from the CAD; folded, the arm is inside the chassis
+        reach, s_len, s_off, s_front = (None, 0.0, -0.24, 0.10) if motions else servo_geometry()
     else:
         L.use_model('cac_bot', 'front')
         q_dig, reach = L.dig_geometry(L.FLOOR_DEPTH)
     offs = [float(v) for v in args.unload_strips.split(',')]
 
     rclpy.init()
-    node = AutoLoader(sim_time=not args.real, drive_only=args.drive_only, servo=servo)
+    node = AutoLoader(sim_time=not args.real, drive_only=args.drive_only, servo=servo, motions=motions)
+    node.dig_ahead = args.dig_ahead
     node.nose, node.face_gap, node.berm_gap = args.nose, args.face_gap, args.berm_gap
     if servo:
         node.bucket_len, node.lane_off = s_len, s_off
@@ -1362,8 +1442,9 @@ def main():
         # tucked; at the pile they are off, see side_probes_on)
         node.SIDE_PROBES = [(bx, sy * (node.HALF_W + 0.05)) for bx in np.arange(node.REAR, 0.27, 0.1)
                             for sy in (1, -1)]
-        node.get_logger().info(f'servo arm: collector back wall {reach:.3f} m ahead, {s_len:.3f} long, '
-                               f'centre y {s_off:+.3f}; arm front tucked {s_front:.3f}')
+        if not motions:
+            node.get_logger().info(f'servo arm: collector back wall {reach:.3f} m ahead, {s_len:.3f} long, '
+                                   f'centre y {s_off:+.3f}; arm front tucked {s_front:.3f}')
     if args.drive_only:
         # no arm: the body box ends at the chassis nose, not the folded arm's 0.50 m
         # (turn_clear skipped look headings in the clear, 2026-12-19 random 42)
@@ -1409,6 +1490,8 @@ def main():
             if time.time() - t_arm > 10.0:
                 raise ArmLost('no /arm/status: is the arm driver running (arm_port:=)?')
             time.sleep(0.1)
+        if node.motions:
+            node.arm_to(HOME, 0)        # fold first: the arm comes up straight out to the right
         ok = anchor(node, log)
         if ok:
             node.arm_to(node.TRAVEL, 2.0)
@@ -1505,7 +1588,7 @@ def main():
     try:
         if arm_ok:
             node.arm_to(node.TRAVEL, 2.0)
-            if node.servo:
+            if node.servo and not node.motions:
                 node.arm_to('stow', 0)
     except ArmLost as e:
         node.event('arm', f'not folded, {e}')

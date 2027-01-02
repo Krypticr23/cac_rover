@@ -75,29 +75,25 @@ ros2 run teleop_twist_keyboard teleop_twist_keyboard
 
 ## Stage 3: the arm on the bench, robot still
 
-Follow `bot_arm/README.md` "Zeroing the real arm" first (horns, trims, directions). Then:
+Keep 0.6 m clear on the rover's RIGHT: the arm jumps straight out there on its first move.
 
 ```bash
-ros2 launch bot_arm arm.launch.py backend:=serial port:=/dev/ttyUSB1   # your servo ESP32
-ros2 run bot_arm arm_cli.py check tuck        # offline: torque, height, contacts; nothing moves
-ros2 run bot_arm arm_cli.py pose tuck         # then on the real arm, slowly (30 deg/s)
+python3 ~/cac_rover/scripts/arm_bridge_check.py                 # no arm: must end ARM BRIDGE OK
+python3 ~/cac_rover/caterpillar_arm/Arm_GUI/arm_gui.py          # the real arm
 ```
 
-Check every pose the mission uses: `stow`, `tuck`, `carry`, `dig`, `curl`, `raise`, `lift`,
-`pour`, in that order (the mission's routes: `stow` → `lift` → `tuck`; `tuck` ↔ `carry`;
-`carry` → `dig` → `curl` → `raise` → `carry` → `lift` → `pour` → `lift` → `carry` → `tuck`).
+In the window play `Home Position`, `Intermediate position`, `Scoop 1`, `Dumping`. Check that the
+scoop digs in FRONT of the rover and dumps into the hopper, and tape where it meets the ground
+(expected 0.38-0.61 m ahead of the rover's centre; else change `dig_ahead:=`). Find the gate's
+open and closed angles on the GATE page. Close the window before starting the mission.
 
 **Pass:**
-- no pose touches the chassis, a wheel or the hopper;
-- `lift` holds without sagging. By the CAD masses it needs about **84 kg·cm** at the
-  shoulder; in the sim, 60 kg·cm servos sagged. If yours sag, that is a hardware limit, not
-  something to tune away;
-- `tuck` stays inside the chassis width (the planner's footprint assumes it does);
-- `/arm/status` shows no `error`.
+- nothing touches the chassis, a wheel or the hopper;
+- the load lands in the hopper;
+- the arm holds without sagging;
+- in `Home Position` the arm stays inside the chassis width (the planner's footprint assumes it).
 
-The dig poses were set in the sim. Fix any pose that is wrong with `arm_cli.py set ...`, then
-`arm_cli.py save-pose <name>` (it goes to `config/calibration.yaml`, which the mission also
-reads to place its dig stop). Commit that file.
+A motion that is wrong: record it again in the window under the same name.
 
 ## Stage 4: sensors and the map, driving by hand
 
@@ -245,10 +241,10 @@ works.
 
 ```bash
 ros2 launch cac_rover rover_autonomy.launch.py ... arm:=servo \
-    arm_port:=/dev/ttyUSB1 arm_start_pose:=stow mission:=true
+    arm_port:=/dev/serial/by-id/... gate_open:=... gate_closed:=... mission:=true
 ```
 
-Start with `scoops:=1 cycles:=1`. Watch `/arm/status` and `/mission/status`.
+Start with `scoops:=1 curls:=1 cycles:=1` (one recorded scoop). Watch `/arm/status` and `/mission/status`.
 
 **Not ready yet:**
 - **The hopper gate is not wired into the software.** The gate has a servo, but nothing on

@@ -18,6 +18,9 @@ CAMERA_PITCH=14       # degrees down
 LIDAR=assist          # off, assist or full
 ARM=false             # true = dig with the arm; false = wheels only
 ARM_PORT=             # the ARM board, /dev/serial/by-id/... (not the drive board)
+SCOOPS=2              # recorded scoops per trip, about 40 s each
+GATE_OPEN=            # gate servo angles, 0..180 degrees. Empty = the gate does not move,
+GATE_CLOSED=          #   so nothing is unloaded. Find them on the GATE page of the arm window
 REAR_CAMERA=          # /dev/v4l/by-id/...-video-index0, or empty for none
 
 EXTRA=                # anything else, e.g. EXTRA="pile:=7.6,2.5 arena:=8.9,5.0"
@@ -30,7 +33,9 @@ ARGS=(dump:="$DUMP" mission:="$MISSION" time_limit:="$TIME_LIMIT" cycles:="$CYCL
       camera_height:="$CAMERA_HEIGHT" camera_pitch_deg:="$CAMERA_PITCH" lidar:="$LIDAR")
 if [ "$ARM" = true ]; then
   [ -n "$ARM_PORT" ] || { echo "ARM=true needs ARM_PORT in $0. Boards plugged in:"; ls /dev/serial/by-id 2>/dev/null; exit 1; }
-  ARGS+=(arm:=servo arm_port:="$ARM_PORT")
+  ARGS+=(arm:=servo arm_port:="$ARM_PORT" scoops:=1 curls:="$SCOOPS")
+  if [ -n "$GATE_OPEN" ] && [ -n "$GATE_CLOSED" ]; then ARGS+=(gate_open:="$GATE_OPEN" gate_closed:="$GATE_CLOSED")
+  else echo "WARNING: GATE_OPEN / GATE_CLOSED not set: the gate will not move, nothing is unloaded"; fi
 fi
 [ -n "$REAR_CAMERA" ] && ARGS+=(rear_camera:="$REAR_CAMERA")
 # shellcheck disable=SC2206
@@ -53,7 +58,7 @@ if ! grep -q CAC_DUMP "$SHARE/launch/rover_autonomy.launch.py" 2>/dev/null; then
   echo "  cd ~/cac_ws && colcon build --symlink-install --packages-select cac_rover"; exit 1
 fi
 if [ "$MISSION" = true ]; then
-  [ "$ARM" = true ] && echo "ARM: hold it straight out in front. It JUMPS there on its first move after power-up."
+  [ "$ARM" = true ] && echo "ARM: it JUMPS straight out to the rover's RIGHT on its first move. Keep that side clear (0.6 m)."
   read -r -p "The rover will DRIVE BY ITSELF about 30 s after this. Press Enter to start, Ctrl+C to cancel. " || exit 1
 fi
 exec ros2 launch cac_rover rover_autonomy.launch.py "${ARGS[@]}"

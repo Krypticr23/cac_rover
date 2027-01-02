@@ -15,12 +15,7 @@ Drives the arm's 270-degree servos from ROS 2 (bot_arm/arm.launch.py starts it).
                                                     Gazebo publishes the real ones
               /arm/status   std_msgs/String         JSON: angles, pulses, enabled
 
-              /hopper/gate_cmd std_msgs/Float64     esp32_arm only: > 0.01 = open, else closed,
-                                                    at the angles in profile_esp32_arm.yaml
-
-  parameters  backend      none|serial|pca9685|esp32_arm|gazebo  (default from servos.yaml);
-                           esp32_arm = the team's arm board (ESP32_2_Servos_Only), with
-                           config/profile_esp32_arm.yaml
+  parameters  backend      none|serial|pca9685|gazebo  (default from servos.yaml);
                            gazebo = cac_sim model:=cac_bot arm:=servo: joint
                            radians on /arm/<joint>/cmd, and the start angles are
                            read from Gazebo's /joint_states (no first-command jump)
@@ -77,15 +72,12 @@ class ServoDriver(Node):
     def __init__(self):
         super().__init__('servo_driver')
         self.config_dir = self.declare_parameter('config_dir', servo_lib.default_config_dir()).value
-        backend = self.declare_parameter('backend', '').value
-        self.profile = 'esp32_arm' if backend == 'esp32_arm' else None
-        self.cfg = servo_lib.load_config(self.config_dir, self.profile)
-        backend = backend or str(self.cfg.get('backend', 'none'))
+        self.cfg = servo_lib.load_config(self.config_dir)
+        backend = self.declare_parameter('backend', str(self.cfg.get('backend', 'none'))).value
         start_pose = self.declare_parameter('start_pose', '').value
         port = self.declare_parameter('port', '').value
         if port:
             self.cfg['serial']['port'] = port
-            self.cfg.setdefault('esp32_arm', {})['port'] = port
         self.servos = self.cfg['servo_objs']
         self.safety = self.cfg.get('safety', {})
         self.target = {}     # joint -> deg
@@ -112,10 +104,6 @@ class ServoDriver(Node):
         self.get_logger().info(f'backend={backend} servos={list(self.servos)} '
                                f'config={self.config_dir}')
 
-        self.board = self.backend if isinstance(self.backend, servo_lib.Esp32ArmBackend) else None
-        self.gate_open = None
-        if self.board:
-            self.create_subscription(Float64, '/hopper/gate_cmd', self.on_gate, 10)
         self.create_subscription(JointState, '/arm/command', self.on_command, 10)
         self.create_subscription(String, '/arm/pose', self.on_pose, 10)
         self.create_subscription(Bool, '/arm/relax', self.on_relax, 10)
@@ -147,17 +135,6 @@ class ServoDriver(Node):
             new[name] = c
         if not new:
             return
-        if self.board and self.board.error():
-            self.last_error = f'{source}: REFUSED, {self.board.error()}'
-            self.get_logger().error(self.last_error)
-            return
-        if self.board and not self.enabled:
-            # the board moves all four together and starts from its HOME_DEG (a jump, after
-            # power-up): ramp and collision-check from there
-            self.current = dict(self.board.start_deg())
-            self.target = dict(self.current)
-            self.get_logger().warn('first arm command: the board may JUMP the arm straight out '
-                                   'in front (its home) and the gate to 90 deg')
         err = self.check_move(new)
         if err:
             self.last_error = f'{source}: REFUSED, {err}'
@@ -172,8 +149,6 @@ class ServoDriver(Node):
                 # start the ramp from where Gazebo says the joint is
                 self.current[name] = self.measured.get(name, self.current[name])
             self.target[name] = c
-        if not self.enabled:
-            self.t_enabled = self.get_clock().now().nanoseconds * 1e-9
         self.enabled = True
 
     def check_move(self, new):
@@ -244,8 +219,6 @@ class ServoDriver(Node):
             return
         if msg.data:
             self.enabled = False
-            if self.board:
-                self.board.relax()
             for s in self.servos.values():
                 self.backend.off(s.channel)
             self.sent_us.clear()
@@ -254,43 +227,14 @@ class ServoDriver(Node):
             self.get_logger().warn('relaxed: pulses off')
 
     def on_reload(self, _msg):
-        self.cfg = servo_lib.load_config(self.config_dir, self.profile)
+        self.cfg = servo_lib.load_config(self.config_dir)
         self.servos = self.cfg['servo_objs']
-        if self.board:
-            self.board.servos = self.servos
-            self.board.gate_cfg = self.cfg['esp32_arm'].get('gate') or {}
         self.safety = self.cfg.get('safety', {})
         self.sent_us.clear()          # resend with the new trims
         self.get_logger().info('config reloaded')
 
-    def on_gate(self, msg):
-        is_open = msg.data > 0.01
-        if is_open == self.gate_open:
-            return
-        self.gate_open = is_open
-        if not self.board.set_gate(is_open):
-            self.get_logger().warn(f'gate {"open" if is_open else "closed"}: angle not set in '
-                                   'profile_esp32_arm.yaml, the gate stays where it is')
-
     # ------------------------------------------------------------ output
-    def board_fault(self):
-        """Why the arm must not be driven on, or '' (esp32_arm)."""
-        if self.board.error():
-            return self.board.error()
-        if self.get_clock().now().nanoseconds * 1e-9 - self.t_enabled > 1.0 and \
-                self.board.state in ('LOCKED', 'RELAXED'):
-            return f'arm board restarted or let go (state {self.board.state})'
-        return ''
-
     def tick(self):
-        if self.board and self.enabled and self.board_fault():
-            # stop here: carrying on would report poses the arm is not in, and after a board
-            # restart the next JOINTS makes it jump. The next pose command starts afresh.
-            self.last_error = f'arm stopped: {self.board_fault()}'
-            self.get_logger().error(self.last_error)
-            self.enabled = False
-            self.current.clear()
-            self.target.clear()
         if self.enabled:
             step = float(self.cfg.get('max_speed_dps', 60)) * self.dt
             for name, tgt in self.target.items():
@@ -300,8 +244,6 @@ class ServoDriver(Node):
                 else:
                     cur = tgt
                 self.current[name] = cur
-                if self.board:
-                    continue
                 s = self.servos[name]
                 us = s.to_us(cur)
                 if self.sent_us.get(name) != us:
@@ -310,11 +252,6 @@ class ServoDriver(Node):
                     else:
                         self.backend.write(s.channel, us)
                     self.sent_us[name] = us
-            if self.board:
-                # 25 Hz, also while still: a lost line is repaired by the next one
-                self.n_tick = getattr(self, 'n_tick', 0) + 1
-                if self.n_tick % 2 == 0:
-                    self.board.write_all(self.current)
         if self.js_pub is None:
             return
         js = JointState()
@@ -330,11 +267,6 @@ class ServoDriver(Node):
               'target': {n: round(v, 1) for n, v in self.target.items()},
               'us': dict(self.sent_us),
               'error': self.last_error}
-        if self.board:
-            st['board'] = {'state': self.board.state, 'deg': self.board.board, 'volts': self.board.volts,
-                           'gate_set': None not in (self.board.gate_cfg.get('open_deg'),
-                                                    self.board.gate_cfg.get('closed_deg'))}
-            st['error'] = st['error'] or self.board.error()
         if self.sim:
             st['measured'] = {n: round(v, 1) for n, v in self.measured.items()}
         if self.model is not None and self.current:

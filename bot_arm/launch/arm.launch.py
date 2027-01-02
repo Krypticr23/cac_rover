@@ -1,6 +1,6 @@
 """Arm servos + robot model:
 
-    ros2 launch bot_arm arm.launch.py backend:=none|serial|pca9685|esp32_arm port:=/dev/ttyUSB0 gui:=true rviz:=true start_pose:=zero
+    ros2 launch bot_arm arm.launch.py backend:=none|serial|pca9685 port:=/dev/ttyUSB0 gui:=true rviz:=true start_pose:=zero
 
 rsp:=false leaves the robot model to someone else: the whole robot's launch
 (cac_rover rover_autonomy.launch.py arm:=servo) publishes cac_bot with this arm,
@@ -30,8 +30,6 @@ def driver(context):
     backend = LC('backend').perform(context) or ('gazebo' if sim else '')
     if backend:
         p['backend'] = backend
-    if backend == 'esp32_arm':
-        os.environ['BOT_ARM_PROFILE'] = backend      # the slider panel reads the same limits
     port = LC('port').perform(context)
     if port:
         p['port'] = port

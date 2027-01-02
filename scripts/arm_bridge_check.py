@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """
-Does the arm driver talk to the arm board correctly? No arm needed, about 45 s, PASS / FAIL.
+Does the arm link work? No arm needed, about 50 s, PASS / FAIL per check.
 
     python3 scripts/arm_bridge_check.py
 
-Runs bot_arm's servo_driver (backend esp32_arm) against the team's SIMULATED arm board
-(caterpillar_arm/Arm_GUI/arm_sim.py) over a pseudo serial port: every pose change of the dig
-cycle, the gate, a silent board and a board restart. Own ROS domain, no real port opened.
-It cannot tell whether a joint turns the right way on the real arm: bot_arm/README.md.
+Runs arm_motions.py (the team's link code and recorded motions) against the team's SIMULATED arm
+board over a pseudo serial port: the order the mission plays them in, the gate, a board restart
+and an unplugged board. Own ROS domain, no real port opened. It cannot tell how the real arm
+moves.
 """
 import json
 import os
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import tty
@@ -22,13 +21,6 @@ import tty
 HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, 'caterpillar_arm', 'Arm_GUI'))
-
-
-def bot_arm_dir():
-    for d in (os.path.join(REPO, 'bot_arm'), os.path.expanduser('~/cac_ws/src/bot_arm')):
-        if os.path.isdir(d):
-            return d
-    sys.exit('bot_arm not found')
 
 
 class Board:
@@ -73,48 +65,30 @@ class Board:
 
 def main():
     os.environ['ROS_DOMAIN_ID'] = '96'
-    os.environ['BOT_ARM_PROFILE'] = 'esp32_arm'
-    bot = bot_arm_dir()
-    sys.path.insert(0, os.path.join(bot, 'scripts'))
+    import arm_motion
     import rclpy
-    import servo_lib
-    import yaml
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from std_msgs.msg import Float64, String
     fails, procs = [], []
 
     def check(name, ok, text):
-        print(f'{"PASS" if ok else "FAIL"}  {name:16} {text}', flush=True)
+        print(f'{"PASS" if ok else "FAIL"}  {name:22} {text}', flush=True)
         if not ok:
             fails.append(name)
 
-    def driver(board, conf):
-        p = subprocess.Popen([sys.executable, os.path.join(bot, 'scripts', 'servo_driver.py'), '--ros-args',
-                              '-p', 'backend:=esp32_arm', '-p', f'port:={board.port}', '-p', f'config_dir:={conf}'],
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    def driver(board):
+        p = subprocess.Popen([sys.executable, os.path.join(HERE, 'arm_motions.py'), '--ros-args',
+                              '-p', f'port:={board.port}', '-p', 'gate_open:=110.0', '-p', 'gate_closed:=20.0'],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         procs.append(p)
         return p
 
-    # a config copy with gate angles filled in, so the gate can be tested
-    tmp = tempfile.mkdtemp()
-    conf = os.path.join(tmp, 'config')
-    os.mkdir(conf)
-    for f in ('urdf', 'meshes'):
-        os.symlink(os.path.join(bot, f), os.path.join(tmp, f))
-    for f in ('servos.yaml', 'calibration.yaml', 'profile_esp32_arm.yaml'):
-        with open(os.path.join(bot, 'config', f)) as src:
-            d = yaml.safe_load(src)
-        if f.startswith('profile'):
-            d['esp32_arm']['gate'] = {'closed_deg': 20, 'open_deg': 110}
-        with open(os.path.join(conf, f), 'w') as dst:
-            yaml.safe_dump(d, dst)
-
     rclpy.init()
     n = rclpy.create_node('arm_bridge_check')
-    st = {}
+    st, num = {}, [0]
     latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     n.create_subscription(String, '/arm/status', lambda m: (st.clear(), st.update(json.loads(m.data))), latched)
-    pose, gate = n.create_publisher(String, '/arm/pose', 10), n.create_publisher(Float64, '/hopper/gate_cmd', 10)
+    motion, gate = n.create_publisher(String, '/arm/motion', 10), n.create_publisher(Float64, '/hopper/gate_cmd', 10)
 
     def spin(secs, until=None):
         end = time.time() + secs
@@ -124,52 +98,45 @@ def main():
                 return True
         return False
 
+    def start(name):
+        num[0] += 1
+        motion.publish(String(data=f'{num[0]} {name}'))
+
+    def finished():
+        return st.get('n') == num[0] and st.get('state') in ('done', 'failed')
+
     try:
         wrong = Board('ESP32_DRIVE')
-        p = driver(wrong, conf)
+        p = driver(wrong)
+        spin(7)
+        check('wrong board', not st.get('connected') and not wrong.joints, 'the drive board on that port is never commanded')
+        p.send_signal(signal.SIGINT)
+        p.wait(timeout=6)
+        st.clear()
         b = Board()
-        check('wrong board', p.wait(timeout=20) != 0 and not wrong.joints, 'the drive board on that port is refused')
-        driver(b, conf)
-        check('link', spin(12, lambda: st.get('board', {}).get('deg')), f'board answers: {st.get("board")}')
+        driver(b)
+        check('link', spin(12, lambda: st.get('connected')), f'board answers: {st.get("board")}')
         spin(1.0)
-        check('quiet start', not b.joints, 'nothing moves before the first command')
-
-        cfg = servo_lib.load_config(conf, 'esp32_arm')
-        sv, home = cfg['servo_objs'], cfg['esp32_arm']['home_deg']
-
-        def go(name):
-            pose.publish(String(data=name))
-            want = [sv[j].to_board(cfg['poses'][name][j]) for j in servo_lib.ARM_JOINTS]
-            ok = spin(20, lambda: max(abs(x - y) for x, y in zip(b.sim.cur[:4], want)) < 0.3)
-            err = st.get('error', '')
-            return ok and not err, [round(v) for v in want], err
-
-        spin(0.5)
-        ok, want, err = go('carry')
-        first = max(abs(x - y) for x, y in zip(b.joints[0][:4], home[:4])) if b.joints else 999
-        check('first move', ok and first < 5, f'ramps from the board\'s home ({first:.1f} deg away) to carry {want} {err}')
-        for name in ('dig', 'curl', 'raise', 'carry', 'lift', 'pour'):
-            ok, want, err = go(name)
-            check(name, ok, f'board servos at {want} {err}')
-        step = max(max(abs(x - y) for x, y in zip(p, q)) for p, q in zip(b.joints, b.joints[1:]))
-        check('smooth', step < 5, f'largest step between commands {step:.1f} deg')
+        check('quiet start', not b.joints, 'nothing moves before the first motion')
+        folder = os.path.join(REPO, 'caterpillar_arm', 'Arm_GUI', 'motions')
+        for name in ('Home Position', 'Intermediate position', 'Scoop 1', 'Dumping', 'Intermediate position'):
+            t = time.time()
+            start(name)
+            ok = spin(40, finished) and st['state'] == 'done'
+            want = arm_motion.load_csv(os.path.join(folder, name + '.csv'))[-1].angles
+            off = max(abs(x - y) for x, y in zip(b.sim.cur[:4], want))
+            check(name, ok and off < 1.1, f'{time.time() - t:.0f} s, ends {off:.1f} deg from the recording {st.get("error")}')
         for v, want in ((0.25, 110), (0.0, 20)):
             gate.publish(Float64(data=v))
             check('gate ' + ('open' if v else 'closed'), spin(4, lambda: abs(b.sim.cur[4] - want) < 0.5), f'{want} deg')
-
-        b.mute = True
-        check('silent board', spin(4, lambda: 'silent' in st.get('error', '') and not st['enabled']), 'the arm stops: ' + st.get('error', ''))
-        pose.publish(String(data='lift'))
-        check('then refused', spin(2, lambda: 'pose lift: REFUSED' in st.get('error', '')), 'the mission is told: ' + st.get('error', ''))
-        b.mute = False
-        spin(1.0)
-        ok, _, err = go('lift')
-        check('recovers', ok, f'moves again once the board answers {err}')
+        start('Home Position')
+        check('gate kept', spin(20, finished) and abs(b.sim.cur[4] - 20) < 0.5, 'an arm motion leaves the gate where it is')
+        start('Intermediate position')
+        spin(0.8)
         b.restart()
-        seen = spin(4, lambda: 'restarted' in st.get('error', '') and not st['enabled'])
-        k = len(b.joints)
-        spin(1.0)
-        check('board restart', seen and len(b.joints) == k, 'no more commands after it: ' + st.get('error', ''))
+        check('board restart', spin(10, finished) and st['state'] == 'failed', 'the mission is told: ' + st.get('error', ''))
+        b.mute = True
+        check('board unplugged', spin(8, lambda: not st['connected'] and st['error']), 'the mission is told: ' + st.get('error', ''))
     finally:
         for p in procs:
             if p.poll() is None:

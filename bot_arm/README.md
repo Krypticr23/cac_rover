@@ -81,7 +81,7 @@ The driver is the same everywhere; only the backend and who publishes the robot 
 | Where | Launch | Backend | Robot model |
 |---|---|---|---|
 | Bench, arm alone | `ros2 launch bot_arm arm.launch.py backend:=serial port:=...` | serial / pca9685 / none | this package's `urdf/bot.urdf` (own robot_state_publisher) |
-| Real rover | `ros2 launch cac_rover rover_autonomy.launch.py arm:=servo arm_port:=...` | esp32_arm | cac_rover's `cac_bot arm:=servo`; this launch runs with `rsp:=false` |
+| Real rover | `ros2 launch cac_rover rover_autonomy.launch.py arm:=servo arm_backend:=serial arm_port:=...` | from `arm_backend` | cac_rover's `cac_bot arm:=servo`; this launch runs with `rsp:=false` |
 | Gazebo | `ros2 launch cac_sim autonomy.launch.py arm:=servo` | gazebo (`sim:=true`) | cac_sim's; joint angles go to the gz position controllers |
 
 `rsp:=false` leaves out this package's robot_state_publisher, so the whole robot's launch
@@ -91,23 +91,6 @@ on `/arm/pose`, reads `/arm/status`, and works out the collector's reach and lan
 `arm_model.py` and the poses here, so a pose changed in `calibration.yaml` moves the mission's
 dig stop with it. In the `cac_rover` repo this package is the folder `bot_arm/`;
 `jetson_setup.sh` links it into `~/cac_ws/src` and builds it.
-
-## The real arm board (backend `esp32_arm`)
-
-The arm's ESP32 runs the team's `ESP32_2_Servos_Only`. It takes all joints at once in its own
-servo degrees, so `config/profile_esp32_arm.yaml` holds, per joint,
-`board angle = zero_at + direction * joint angle`, the measured limits, poses inside those
-limits, and the gate's angles. `BOT_ARM_PROFILE=esp32_arm` makes any other program (the
-mission, a sim run) use the same file.
-
-1. Arm straight out in front, hands clear: the board JUMPS it there on its first move.
-2. `ros2 launch bot_arm arm.launch.py backend:=esp32_arm port:=/dev/serial/by-id/...`
-3. Move one joint a few degrees and compare with RViz. Wrong way: change that joint's
-   `direction` in the profile, and work its `min_deg`/`max_deg` out again from the board's limits.
-   Off by a few degrees: `trim_deg` in `calibration.yaml`.
-4. Gate: find the open and closed angles with the team's GATE page, write them in the profile.
-
-The steps below (horns, 1500 us centre) are for the `serial` and `pca9685` backends.
 
 ## Zeroing the real arm (do it once per servo, and again after a horn is re-fitted)
 1. **Horns off.** Power the servos and run `arm.launch.py backend:=... start_pose:=zero`.
