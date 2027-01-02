@@ -28,7 +28,8 @@ of it has run on the Jetson, the real sensors, the real arm or real sand.** Expe
 Checks the install and the launch files before the robot is involved.
 
 ```bash
-ros2 launch cac_rover bridge_test.launch.py            # bridge against a fake ESP32
+python3 ~/cac_rover/scripts/bridge_check.py            # the bridge by itself: must end with BRIDGE OK (~40 s)
+ros2 launch cac_rover bridge_test.launch.py            # by hand: bridge against a fake ESP32
 ros2 run teleop_twist_keyboard teleop_twist_keyboard   # second terminal: wheel commands
 ros2 topic echo /rover/status                          # third terminal
 # the arm driver alone, no servos (sliders + RViz)
@@ -52,6 +53,9 @@ back to be sure. Pass that as `arm_port:=`.
 
 ## Stage 2: drive link, wheels up
 
+First run `bridge_check.py` (stage 0) on the Jetson too, with the board unplugged or not: it only
+uses the simulated board and moves nothing. Then, with the **wheels off the ground**:
+
 ```bash
 ros2 launch cac_rover bridge_test.launch.py mcu_port:=/dev/rover_mcu   # the real board: motors turn
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
@@ -62,6 +66,7 @@ ros2 run teleop_twist_keyboard teleop_twist_keyboard
   fix it with `swap_sides`, `invert_left`, `invert_right`;
 - `/estop` stops the wheels and holds them;
 - the wheels stop within about 0.5 s of the last teleop command;
+- `/rover/status` says `ENC live`. `no ENC` means `/odom` is only the commands added up;
 - every encoder counts (`python3 scripts/encoder_gui.py`, or `/rover/status`), and the two on
   each side count alike. A wheel that lags its same-side partner badly has a bad encoder: list
   it in `ignore_encoders` (default `FL`, broken 2026-12-22). One that is not listed is still
@@ -165,6 +170,19 @@ ros2 launch cac_rover rover_autonomy.launch.py ... \
     rear_camera_height:=... rear_camera_pitch_deg:=... rear_camera_x:=...
 ```
 
+Automatic exposure is switched on at every start. Check it with
+`ros2 param get /rear_cam/rear_camera auto_exposure` (3 = automatic, 1 = manual; on an older
+kernel the name is `exposure_auto`).
+If the tags look washed out or smeared while driving, fix the exposure by hand, in this order
+(the camera refuses a time while it is on automatic). Units are 0.1 ms, so 100 = 10 ms; lower =
+darker and less blur. It lasts until the next start:
+
+```bash
+ros2 param list /rear_cam/rear_camera | grep -i expos        # the names this camera really has
+ros2 param set /rear_cam/rear_camera auto_exposure 1
+ros2 param set /rear_cam/rear_camera exposure_time_absolute 100
+```
+
 Measure the lens: height above the floor, pitch down, and its distance D back from the hopper
 box's FRONT face: `rear_camera_x` = 0.196 - D (on the back face of the 0.40 m frame: -0.204).
 Without a calibration file it assumes `rear_camera_hfov_deg` (70) and warns: ranges are then
@@ -199,6 +217,8 @@ backwards, `ENC_INV` if only its count is reversed. To check by hand before laun
 # the legs only: no pile search (face x, lane y in arena metres)
 ros2 launch cac_rover rover_autonomy.launch.py ... max_wheel_speed:=... track_scale:=... \
     mission:=true pile:=7.6,2.5
+# choose the dump site: metres RIGHT,FORWARD from the starting corner (README)
+#   ... mission:=true pile:=7.6,2.5 dump:=4.25,1.0
 # then with the pile search
 ros2 launch cac_rover rover_autonomy.launch.py ... mission:=true
 ros2 topic echo /mission/status
@@ -224,7 +244,7 @@ works.
 ## Stage 8: the full mission with the arm
 
 ```bash
-ros2 launch cac_rover rover_autonomy.launch.py ... arm:=servo arm_backend:=serial \
+ros2 launch cac_rover rover_autonomy.launch.py ... arm:=servo \
     arm_port:=/dev/ttyUSB1 arm_start_pose:=stow mission:=true
 ```
 

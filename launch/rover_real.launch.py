@@ -223,7 +223,12 @@ def launch_setup(context):
                                      'image_size': [640, 480],
                                      'time_per_frame': [1, 10],
                                      'camera_frame_id': 'rear_camera_optical_frame',
-                                     'camera_info_url': a['rear_camera_info_url']}]))
+                                     'camera_info_url': a['rear_camera_info_url'],
+                                     # automatic exposure on (UVC menu: 3 = auto, 1 = manual). The
+                                     # control's name depends on the kernel; the driver ignores
+                                     # the one this camera does not have
+                                     'auto_exposure': 3,
+                                     'exposure_auto': 3}]))
 
     if realsense:
         # the D435i IMU has no orientation; RTAB-Map ignores IMU messages without one

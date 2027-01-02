@@ -108,6 +108,7 @@ def launch_setup(context):
     a = context.launch_configurations
     py = 'python3'
     # the berm and arena size given on the day, for every node that reads arena_layout
+    os.environ['CAC_DUMP'] = a['dump']
     os.environ['CAC_BERM'], os.environ['CAC_ARENA'] = a['berm'], a['arena']
     os.environ['CAC_TAG_TOP'] = a['tag_top']
     os.environ['CAC_TAG_SIZE'] = a['tag_size']
@@ -126,6 +127,7 @@ def launch_setup(context):
         os.makedirs(run_dir, exist_ok=True)
         print(f'run folder: {run_dir}  (afterwards: python3 scripts/run_report.py {run_dir})', flush=True)
     out = [
+        SetEnvironmentVariable('CAC_DUMP', a['dump']),
         SetEnvironmentVariable('CAC_BERM', a['berm']),
         SetEnvironmentVariable('CAC_ARENA', a['arena']),
         SetEnvironmentVariable('CAC_TAG_TOP', a['tag_top']),
@@ -296,6 +298,9 @@ def generate_launch_description():
         arg('tag_size', default_value='0.188',
             description='m, side of the printed BLACK square (measured 2026-12-23; 0 = 0.184, the sim textures)'),
         arg('time_limit', default_value='600', description='s of run: 600 prelims, 900 the final'),
+        arg('dump', default_value='',
+            description='RIGHT,FORWARD m: dump site centre from the starting corner, looking down the arena '
+                        '(the same point as berm:=FORWARD,RIGHT; wins over berm:=); empty = berm:='),
         arg('berm', default_value='1,4.25',
             description='X,Y m: berm target centre as CAC gives it, X right and Y DOWN from the '
                         'start zone top-left corner'),

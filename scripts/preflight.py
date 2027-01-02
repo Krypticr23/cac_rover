@@ -12,6 +12,7 @@ Listens for --secs (default 8) and checks:
   camera     exposure not black / blown out; aligned depth mostly valid
   imu        gravity 9.8 +- 0.6 m/s^2 and the rover level (parked)
   bridge     serial connected, HELLO_ACK seen, not on RC, not e-stopped
+  encoders   the board is sending counts (else /odom is dead reckoning)
   tf         base -> lidar / camera / imu, odom -> base, map -> odom, arena -> map
   tags       the localizer has a fix (else: point the camera at the start-zone tags)
   safety     /safety/status: not stuck, not tilted
@@ -53,6 +54,16 @@ def topics(sim, lidar='assist'):
             t += [('/scan', 4 if sim else 5, WARN)]
         t += [('/wall_mask/status', 0.5, FAIL), ('/masked/depth', 5, WARN)]
     return t
+
+
+def encoder_check(status):
+    """/rover/status -> is wheel odometry really coming from the encoders? Dead reckoning
+    from the commands looks fine in every other check, so it gets its own line."""
+    if 'no ENC' in status or 'STALE' in status:
+        return ('encoders', WARN, 'no counts from the board: /odom is only the commands added up')
+    if 'auto:' in status:
+        return ('encoders', WARN, 'the bridge dropped one by itself: ' + status.split('(', 1)[1][:80])
+    return ('encoders', PASS, 'live' if 'ENC live' in status else 'not reported by this protocol')
 
 
 def jetson_checks():
@@ -170,6 +181,7 @@ def main():
         t = st.data
         bad = [w for w in ('DISCONNECTED', 'no HELLO_ACK', 'RC MANUAL', 'estop') if w in t]
         res.append(('bridge', FAIL if bad else PASS, t[:90]))
+        res.append(encoder_check(t))
     loc = msg('/localization/status')
     if loc is not None:
         s = json.loads(loc.data)

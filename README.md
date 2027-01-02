@@ -46,6 +46,43 @@ source ~/cac_ws/install/setup.bash                # add to ~/.bashrc
 
 ## Run
 
+### The easy way: `run_rover.sh`
+
+```bash
+nano ~/cac_rover/run_rover.sh        # change the settings at the top, save
+~/cac_rover/run_rover.sh --check     # shows the dump site and the command; starts nothing
+~/cac_rover/run_rover.sh             # starts the rover
+```
+
+After every `git pull`, build first:
+`cd ~/cac_ws && colcon build --symlink-install --packages-select cac_rover bot_arm`
+
+| Setting | Meaning |
+|---|---|
+| `DUMP_RIGHT`, `DUMP_FORWARD` | where the rover drops its load, metres from the **starting corner** (the arena corner inside the start zone), looking down the arena: right, then forward |
+| `MISSION` | `true` = drives by itself (it asks for Enter first); `false` = sensors and maps only |
+| `TIME_LIMIT`, `CYCLES` | 600 s prelims / 900 s final; most trips to make (1 for a first test) |
+| `CAMERA_HEIGHT`, `CAMERA_PITCH` | the front camera's mount; measure again if it moved |
+| `LIDAR`, `REAR_CAMERA` | `off` / `assist` / `full`; the rear webcam's `/dev/v4l/by-id/...` |
+| `ARM`, `ARM_PORT` | `true` = dig with the arm, on that USB board; `false` = wheels only |
+| `EXTRA` | any other launch argument |
+
+```
+ far end (dig pile)
+ |                         |
+ |              X dump     |   DUMP_FORWARD: metres ahead   (0..9)
+ |                         |   DUMP_RIGHT:   metres right   (0..5)
+ O-------------------------+
+ starting corner (0, 0)
+```
+
+The rover may be placed facing any way: it turns until it sees the AprilTags on the start
+zone's walls and works out its place from them. The tags must be exactly at their spots
+(tag 0 on the end wall, tag 1 on the side wall, each 1.00 m from the starting corner), and the
+rover needs about 0.7 m clear of both walls to turn.
+
+The same by hand:
+
 ```bash
 # 1. bring-up: sensors, ESP32 bridge, RTAB-Map, Nav2, localizer, craters. Drive with teleop.
 ros2 launch cac_rover rover_autonomy.launch.py camera_height:=0.61 camera_pitch_deg:=14
@@ -63,6 +100,7 @@ ros2 topic pub --once /estop std_msgs/msg/Bool '{data: true}'
 ros2 launch cac_rover rover_real.launch.py                         # lidar (full) + bridge + slam_toolbox
 ros2 launch cac_rover rover_real.launch.py mapping:=rtabmap lidar:=off nav:=true      # camera only
 ros2 launch cac_rover rover_real.launch.py mapping:=rtabmap lidar_tilt_deg:=0 odom_source:=icp nav:=true   # old lidar setup
+python3 scripts/bridge_check.py                                    # is the bridge OK? simulated board, PASS / FAIL
 ros2 launch cac_rover bridge_test.launch.py                        # bridge vs a fake board, no hardware
 ros2 launch cac_rover sensor_mapping.launch.py                     # lidar + camera mapping bench
 ```
@@ -76,26 +114,40 @@ The rebuilt robot (BOT_URDF): four 270 deg PWM servos (`arm_yaw`, `arm_shoulder`
 `arm_wrist`) driven by the package in `bot_arm/` (its README: wiring, zeroing, trims, poses).
 `jetson_setup.sh` links `bot_arm/` into `~/cac_ws/src` and builds it with `cac_rover`.
 
+The arm's ESP32 runs the team's sketch `caterpillar_arm/Rover_Esp32/ESP32_2_Servos_Only`
+(yaw GPIO26, shoulder 25, elbow 14, scoop 13, gate 27). `bot_arm`'s `esp32_arm` backend, the
+default, speaks its protocol. `caterpillar_arm/` also holds the team's arm window, browser page
+and recorded motions.
+
 ```bash
-# the arm alone, on the bench (slider panel, RViz): zero and trim it first
-ros2 launch bot_arm arm.launch.py backend:=serial port:=/dev/ttyUSB1
-# bring-up with the arm: servo URDF, Nav2's servo footprint, the arm driver (servos limp until commanded)
-ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... arm:=servo arm_backend:=serial arm_port:=/dev/ttyUSB1
-# the digging mission: find the pile, dig (3 curls a stop), carry, unload
-ros2 launch cac_rover rover_autonomy.launch.py camera_height:=... arm:=servo arm_backend:=serial \
-    arm_port:=/dev/ttyUSB1 mission:=true
+# 1. no hardware: the arm driver against a simulated board (about 40 s, must end ARM BRIDGE OK)
+python3 ~/cac_rover/scripts/arm_bridge_check.py
+# 2. find the arm board (the drive board is a different one)
+ls /dev/serial/by-id
+# 3. the arm alone, slider panel and RViz. Hold the arm straight out in front first
+ros2 launch bot_arm arm.launch.py backend:=esp32_arm port:=/dev/serial/by-id/...
+# 4. the digging mission: ARM=true and ARM_PORT in run_rover.sh, or by hand:
+ros2 launch cac_rover rover_autonomy.launch.py arm:=servo arm_port:=/dev/serial/by-id/... mission:=true
+# the team's own window instead (not at the same time: one program per USB port)
+python3 ~/cac_rover/caterpillar_arm/Arm_GUI/arm_gui.py          # --demo = no arm
 ```
 
-`arm:=false` (the default) keeps the wheels-only mission. Not on the robot yet: the hopper
-**gate** has no servo, so the mission's gate commands reach nothing; the poses come from the
-CAD and the sim, not from the real arm. Try every pose with `bot_arm`'s `arm_cli.py` before a
-mission. This was tested in Gazebo (`cac_sim autonomy.launch.py arm:=servo`) and the launch
-was bench-checked without hardware; it has not run on the robot.
+**Before the first mission with the arm:**
+- **It jumps.** On the first move after power-up the board snaps the arm straight out in front
+  and the gate to 90 deg. Hold the arm there and keep hands clear.
+- **Check the directions** one joint at a time at low speed (step 3). They come from the team's
+  drawing settings; the yaw direction is the least certain. Fix a wrong one in
+  `bot_arm/config/profile_esp32_arm.yaml` (bot_arm README, "The real arm board").
+- **Set the gate angles** there too (`gate: closed_deg, open_deg`). Until both are set the gate
+  does not move and the hopper cannot unload.
+- **No overload protection** in this sketch: cut the servo supply if a servo jams.
 
-Arm arguments of `rover_autonomy.launch.py`: `arm_backend` (none / serial / pca9685; empty =
-`bot_arm/config/servos.yaml`), `arm_port` (the servo ESP32; it has no udev name yet, so check
-which `/dev/ttyUSB*` it gets), `arm_start_pose` (empty = limp until the first command),
-`arm_gui`, `scoops` (per cycle, default 2), `curls` (dig-curl-dump repeats per stop, default 3).
+The mission uses poses inside the arm's measured limits. If the board goes silent or restarts,
+the arm driver stops sending and refuses the next move. Not run on the real arm yet.
+
+`arm:=false` (the default) is the wheels-only mission. Other arguments: `arm_backend`
+(`esp32_arm`, or `none` / `serial` / `pca9685`), `arm_start_pose` (empty = no move until the
+first command), `arm_gui`, `scoops` (per cycle, default 2), `curls` (per stop, default 3).
 
 ### Autonomy changes in this branch (from the cac_sim servo test suites)
 
@@ -106,6 +158,9 @@ These apply with or without the arm:
   than the sim's, so watch `/rtabmap/info` for real loop closures being refused too.
 - **Grid noise filter** (`Grid/NoiseFilteringRadius` 0.1 m, `MinNeighbors` 8): drops the scattered
   false obstacles the depth camera makes 3.4-4 m out, which had closed a slalom corridor.
+- **Crater detector** (2027-01-02): frames taken while the rover is tipped are skipped
+  (`min_near_frac`) and patches wider than 1 m are not craters (`max_width`). A false 2.8 m
+  "crater" had closed the way out of the start zone in the sim.
 - **Mission** (`scripts/autonomous_mission.py`): the carry plans over mapped ground first; the berm
   approach tries other spots (west, east, up to 0.4 m off the lane) when a mapped obstacle
   touches it; pile look-outs get two tries; mapping and the crater detector pause for each
@@ -167,6 +222,21 @@ stop the service before you run `ros2 launch` yourself.
 | `encoders`, `ticks_per_rev` | true, 2800 | the v2 drive board's `ENC` lines drive `/odom` while they arrive (dead reckoning from the commands without them, as with v1). `ticks_per_rev` = counts per WHEEL turn, x4: `calibrate.py drive` measures it |
 | `database_path` | `~/.ros/real_rover.db` | **RTAB-Map deletes it at every start** |
 | `power_log` | auto | energy log via `tegrastats`, saved to `~/cac_runs/power_*.csv` with Wh |
+
+### The dump site: `dump:=RIGHT,FORWARD`
+
+Metres from the **starting corner** (the arena corner inside the start zone) to the centre of the
+dump site, looking down the arena: right first, then forward, both positive.
+
+```bash
+CAC_DUMP=4.25,1.0 python3 scripts/arena_layout.py                # check it first
+ros2 launch cac_rover rover_autonomy.launch.py ... mission:=true dump:=4.25,1.0
+```
+
+`4.25,1.0` is the rulebook's spot and the default. It is measured from the corner, not from where
+the rover is parked. The rover drives at the site from the far side, facing the start end: leave
+about 1.7 m free beyond it and 0.45 m to each side wall. `dump:=` wins over `berm:=` below, which
+is the same point with the two numbers the other way round.
 
 ### On the day: the berm and the arena
 

@@ -43,8 +43,13 @@ ON THE DAY (CAC management, 2026-12-14: "we'll give the coordinates of the berm
 construction zone relative to the corner of the starting zone; estimate the
 rest from the arena dimensions"). Two environment variables, both optional,
 read once at import, so every node agrees (the launch files set them from
-their berm:= and arena:= arguments):
+their dump:=, berm:= and arena:= arguments):
 
+    CAC_DUMP="R,F"    the dump site's centre from the STARTING CORNER (the arena
+                      corner inside the start zone), looking down the arena:
+                      R m to the right, F m forward. Empty = use CAC_BERM.
+                      It is the same point as CAC_BERM="F,R": the rulebook looks
+                      at the drawing from above, this looks along the arena.
     CAC_BERM="X,Y"    berm target centre in the RULEBOOK's convention: X m
                       right and Y m DOWN from the starting zone's top-left
                       corner. Default 1,4.25 (the diagram).
@@ -97,12 +102,18 @@ EXCAVATION_X0 = ARENA_X - EXCAVATION_DEPTH
 # the berm target, given relative to the starting zone's top-left corner
 # (arena (0, ARENA_Y)): X right, Y down
 BERM_RULEBOOK = _pair('CAC_BERM', (1.0, 4.25))
+DUMP = _pair('CAC_DUMP', None)           # (right, forward) from the same corner; wins over CAC_BERM
+if DUMP:
+    BERM_RULEBOOK = (DUMP[1], DUMP[0])
 BERM_CENTRE = (BERM_RULEBOOK[0], ARENA_Y - BERM_RULEBOOK[1])
 BERM_SIZE = (1.25, 0.9)                  # the target box; "berm volume outside
                                          # the target area will not be counted"
 BERM_TARGET = (BERM_CENTRE[0] - BERM_SIZE[0] / 2, BERM_CENTRE[0] + BERM_SIZE[0] / 2,
                BERM_CENTRE[1] - BERM_SIZE[1] / 2, BERM_CENTRE[1] + BERM_SIZE[1] / 2)
 if not (0 < BERM_CENTRE[0] < ARENA_X and 0 < BERM_CENTRE[1] < ARENA_Y):
+    if DUMP:
+        raise ValueError(f'dump site {DUMP[0]:g} m right, {DUMP[1]:g} m forward of the starting corner is '
+                         f'outside the arena ({ARENA_Y:g} m wide, {ARENA_X:g} m long): give RIGHT,FORWARD')
     raise ValueError(f'CAC_BERM {BERM_RULEBOOK} puts the berm at arena {BERM_CENTRE}, outside '
                      f'the {ARENA_X} x {ARENA_Y} m arena: X is right, Y is DOWN from the '
                      'starting zone\'s top-left corner')
@@ -120,6 +131,10 @@ if CONSTRUCTION[3] > START[2] - 0.5 or BERM_TARGET[1] > EXCAVATION_X0:
     print('arena_layout: WARNING the berm target is not in the bottom-left corner the '
           'diagram shows; the carry route (west along the berm strip) assumes it is. '
           'Check the berm coordinates and their convention.', file=sys.stderr)
+SIDE_ROOM = 0.45                         # m, the rover's half width (0.385 taped) and a little
+if min(BERM_CENTRE[1], ARENA_Y - BERM_CENTRE[1]) < SIDE_ROOM:
+    print(f'arena_layout: WARNING the dump site is {min(BERM_CENTRE[1], ARENA_Y - BERM_CENTRE[1]):.2f} m from a '
+          f'side wall; the rover needs about {SIDE_ROOM} m to drive straight at it.', file=sys.stderr)
 OBSTACLE = (0.0, EXCAVATION_X0, 0.0, ARENA_Y)   # minus START and CONSTRUCTION
 EXCAVATION = (EXCAVATION_X0, ARENA_X, 0.0, ARENA_Y)
 # The green oval inside the target has no printed size; this is the 2026
@@ -211,6 +226,8 @@ def describe():
     """The layout in both conventions, for a check before a run."""
     rows = [f'arena            {ARENA_X:.2f} x {ARENA_Y:.2f} m   (arena frame: origin SW corner, '
             'x east along the length, y north)',
+            f'dump site        {BERM_RULEBOOK[1]:.2f} m right, {BERM_RULEBOOK[0]:.2f} m forward '
+            'of the starting corner',
             f'berm (rulebook)  X {BERM_RULEBOOK[0]:.2f} right, Y {BERM_RULEBOOK[1]:.2f} down '
             'from the start zone top-left corner',
             f'berm centre      arena ({BERM_CENTRE[0]:.2f}, {BERM_CENTRE[1]:.2f})   '

@@ -8,7 +8,7 @@ SCRIPTS="rover_bridge fake_rover_base marker_localizer crater_detector arena_kee
  loader_mission competition_mission arena_layout gen_competition gen_terrain gen_markers yolo_obstacles
  nav_goal jetson_power_log safety_monitor preflight calibrate run_logger run_report trail_publisher
  encoder_gui speed_check tag_check tag_detector obstacle_stop bno085 bno_check
- depth_wall_mask"
+ depth_wall_mask bridge_check arm_bridge_check"
 rm -rf $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
 mkdir -p $DST/launch $DST/scripts $DST/config $DST/urdf $DST/meshes
 for f in $LAUNCH; do cp $SRC/launch/$f.launch.py $DST/launch/; done
@@ -30,5 +30,8 @@ rm -rf $DST/bot_arm
 mkdir -p $DST/bot_arm
 cp -r $ARM/CMakeLists.txt $ARM/package.xml $ARM/README.md $ARM/config $ARM/firmware $ARM/launch \
       $ARM/meshes $ARM/scripts $ARM/tools $ARM/urdf $DST/bot_arm/
+# the team's arm tools and sketch (copy of Caterpillar_2027's arm branch)
+rm -rf $DST/caterpillar_arm
+cp -r $SRC/caterpillar_arm $DST/
 find $DST -name __pycache__ -prune -exec rm -rf {} +
 echo exported
