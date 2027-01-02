@@ -1,0 +1,31 @@
+# The REAL arm: its ESP32 runs Rover_Esp32/ESP32_2_Servos_Only (Caterpillar_2027, branch arm).
+# Merged over servos.yaml when the backend (or BOT_ARM_PROFILE) is esp32_arm.
+#
+# board servo angle = zero_at + direction * joint_deg
+#   from Arm_GUI/arm_config.json: yaw 135 = ahead; shoulder 135 = level, lower = up;
+#   elbow 200 = straight, higher = up; scoop 135 = straight, higher = up.
+#   CHECK each direction on the arm at low speed (README "The real arm board"); the yaw
+#   direction is the least certain, the team's file calls it a setting to try.
+# min_deg/max_deg = the board's measured limits (yaw 45..225, shoulder 16..180, elbow 30..260,
+# scoop 40..250) as joint angles.
+backend: esp32_arm
+esp32_arm:
+  port: ''               # '' = serial.port; better: arm_port:=/dev/serial/by-id/...
+  baud: 115200
+  speed_dps: 60          # the board's own limit; the driver ramps slower (max_speed_dps)
+  home_deg: [135, 135, 200, 135, 90]   # HOME_DEG in the sketch: it JUMPS here on the first move
+  gate:                  # 5th servo, GPIO27, 0..180. null = not measured: the gate is not moved
+    closed_deg: null
+    open_deg: null
+servos:
+  arm_yaw:      {zero_at: 225, direction: -1, min_deg: 0,   max_deg: 180}
+  arm_shoulder: {zero_at: 135, direction: -1, min_deg: -45, max_deg: 119}
+  arm_elbow:    {zero_at: 200, direction: -1, min_deg: -60, max_deg: 135}
+  arm_wrist:    {zero_at: 135, direction: 1,  min_deg: -95, max_deg: 115}
+poses:                   # servos.yaml's poses brought inside those limits; collision-checked
+  stow:  {arm_wrist: -95}
+  curl:  {arm_wrist: 115}
+  raise: {arm_wrist: 115}
+  carry: {arm_wrist: 115}
+  lift:  {arm_elbow: -60}
+  pour:  {arm_elbow: -60}

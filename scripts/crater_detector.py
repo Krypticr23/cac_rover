@@ -15,7 +15,8 @@ detector:
      +-0.10 m of the base plane, iterated once without outliers (absorbs the
      chassis pitching on the sand);
   3. points more than depth_thresh BELOW that plane, in range, -> 5 cm cells in
-     the map frame;
+     the map frame; patches wider than max_width are not craters and are dropped;
+     frames taken while the rover is tipped are skipped (min_near_frac);
   4. OCCLUSION SHADOW: from the approach side the camera sees only a bowl's far
      wall; the near slope drops behind the rim. Each below-plane cell therefore
      also marks the cells between it and the camera that this frame did NOT see,
@@ -109,6 +110,41 @@ def fit_ground(p, thresh=0.015, iters=60, rng=np.random.default_rng(0)):
     return fit_plane(p[inl]) if inl.sum() >= 3 else best
 
 
+def drop_wide(pts, max_width, link=0.15):
+    """(points without the patches wider than max_width, number of patches dropped).
+    Points whose link-sized squares touch are one patch (far rows are ~0.1 m apart, so
+    5 cm cells would split one patch into stripes). Rulebook craters are 0.4-0.5 m wide;
+    a badly fitted ground plane (rover tipped, see min_near_frac) makes a hole as wide as
+    the view. max_below_frac can miss it: it counts points, and far floor has few.
+    2027-01-02, schematic 1: 960 false cells, 2.8 m across, kept for good, fenced the
+    rover into the start zone ("no valid path")."""
+    if len(pts) == 0:
+        return pts, 0
+    sq, idx = np.unique(np.floor(pts[:, :2] / link).astype(int), axis=0, return_inverse=True)
+    idx = np.ravel(idx)
+    at = {tuple(k): n for n, k in enumerate(sq)}
+    label = np.full(len(sq), -1)
+    n_lab = 0
+    for s0 in range(len(sq)):
+        if label[s0] >= 0:
+            continue
+        label[s0], todo = n_lab, [s0]
+        while todo:
+            i, j = sq[todo.pop()]
+            for di in (-1, 0, 1):
+                for dj in (-1, 0, 1):
+                    k = at.get((i + di, j + dj))
+                    if k is not None and label[k] < 0:
+                        label[k] = n_lab
+                        todo.append(k)
+        n_lab += 1
+    lab = label[idx]
+    h = math.sqrt(0.5)
+    proj = pts[:, :2] @ np.array([[1, 0, h, h], [0, 1, h, -h]])
+    wide = [n for n in range(n_lab) if np.ptp(proj[lab == n], axis=0).max() > max_width]
+    return pts[~np.isin(lab, wide)], len(wide)
+
+
 def cloud_frame(msg, gz_points=False):
     """The frame the cloud's DATA are in. Only Gazebo's own /rgbd/points needs this:
     clouds made from the depth image (/nav/rgb_cloud) really are in the optical frame
@@ -143,6 +179,8 @@ class CraterDetector(Node):
         p('shadow_max', 0.45)
         p('rate', 5.0)                  # Hz, frames processed at most
         p('max_below_frac', 0.20)       # skip a frame with more of its view than this below the plane
+        p('min_near_frac', 0.50)        # skip a frame with less of its view than this near the base plane
+        p('max_width', 1.0)             # m; a patch wider than this is no crater (0.4-0.5 m)
         p('arena_frame', 'arena')       # cells outside the arena (minus edge_margin) are dropped
         p('edge_margin', 0.10)
         g = lambda n: self.get_parameter(n).value     # noqa: E731
@@ -154,6 +192,7 @@ class CraterDetector(Node):
         self.ref = self.odom            # frame the cell keys are in until map exists
         self.frames = 0
         self.skipped = 0
+        self.wide = 0                   # patches dropped by drop_wide
         self.inside = self.inside_arena
         self.last_t = 0.0
         self.last_info = {}
@@ -238,6 +277,13 @@ class CraterDetector(Node):
         near = pb[np.abs(pb[:, 2]) < 0.10]
         if len(near) < 150:
             return
+        if len(near) < g('min_near_frac') * len(pb):
+            # the rover is tipped: most of the floor is outside the +-0.10 m band, and a plane
+            # fitted to the strip left in it reads the rest as a hole (2027-01-02 recordings:
+            # false cells at 20-34 % in the band; 99 % of a clean mission's frames had > 66 %)
+            self.skipped += 1
+            self.last_info = {'skipped': 'tipped', 'near': int(len(near)), 'roi': int(len(pb))}
+            return
         a, b, c = fit_ground(near)
         res = near[:, 2] - (a * near[:, 0] + b * near[:, 1] + c)
         dz = pb[:, 2] - (a * pb[:, 0] + b * pb[:, 1] + c)
@@ -252,6 +298,8 @@ class CraterDetector(Node):
             inside = self.inside(T_bc, stamp, below)
             if inside is not None:
                 below = below[inside]
+        below, wide = drop_wide(below, g('max_width'))
+        self.wide += wide
         ground = pb[np.abs(dz) < 0.015]
         cs = self.cell
         # cells in the base frame first (the shadow is a ray towards the camera)
@@ -312,7 +360,7 @@ class CraterDetector(Node):
         m.data = b''.join(struct.pack('<fff', *p) for p in pts)
         self.pub.publish(m)
         self.status.publish(String(data=json.dumps({'frames': self.frames, 'confirmed': len(self.confirmed),
-                                                    'frame': self.ref, **self.last_info})))
+                                                    'frame': self.ref, 'wide_dropped': self.wide, **self.last_info})))
 
 
 def main():

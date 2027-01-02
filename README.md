@@ -143,7 +143,7 @@ python3 ~/cac_rover/caterpillar_arm/Arm_GUI/arm_gui.py          # --demo = no ar
 - **No overload protection** in this sketch: cut the servo supply if a servo jams.
 
 The mission uses poses inside the arm's measured limits. If the board goes silent or restarts,
-the arm driver stops sending and refuses the next move. Not run on the real arm yet.
+the arm driver stops sending and the mission stops the rover. Not run on the real arm yet.
 
 `arm:=false` (the default) is the wheels-only mission. Other arguments: `arm_backend`
 (`esp32_arm`, or `none` / `serial` / `pca9685`), `arm_start_pose` (empty = no move until the

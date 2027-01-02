@@ -1,0 +1,459 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Arm control</title>
+<style>
+ body{margin:0;padding:8px;background:#1b1e24;color:#e6e6e6;font:14px sans-serif;user-select:none;touch-action:manipulation}
+ .panel{background:#252932;border-radius:6px;padding:8px}
+ .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+ button{font:bold 14px sans-serif;padding:10px 14px;border:0;border-radius:6px;color:#fff;background:#33394a;touch-action:none}
+ .green{background:#2d5a3d}.red{background:#a83a36}.brown{background:#6b3a2d}.blue{background:#2d5a8a}
+ button.on{background:#2d5a3d;outline:2px solid #5fd38d}
+ input[type=number]{width:64px;font:15px sans-serif;padding:6px;background:#12151a;color:#e6e6e6;border:1px solid #3a4254}
+ input[type=checkbox]{width:20px;height:20px;vertical-align:middle}
+ canvas{background:#101319;touch-action:none;display:block}
+ #main{display:flex;gap:10px;margin-top:8px;align-items:flex-start;flex-wrap:wrap}
+ #left{flex:1.2;min-width:520px}#right{flex:1;min-width:430px}
+ #side{width:100%}
+ body.big #left{flex-basis:100%}
+ body.big #side{max-width:calc(80vh*560/330);margin:auto}
+ .dim{color:#8a919e}
+ .sl{display:flex;gap:8px;align-items:center;margin-top:4px}.sl b{width:66px;font-weight:normal}
+ .sl input{flex:1;height:30px}.sl span{width:44px}.sl i{width:44px;color:#8a919e;font-style:normal}
+ #tablebox{max-height:190px;overflow:auto;background:#12151a;margin-top:6px}
+ table{width:100%;border-collapse:collapse;text-align:center}
+ td,th{padding:7px 3px}th{background:#252932;position:sticky;top:0}
+ tr.sel{background:#35507a}tr.fast td{color:#f0615d}
+ #files{max-height:130px;overflow:auto;background:#12151a;margin-top:4px}
+ #files div{padding:8px}#files div.cur{background:#35507a}
+ progress{width:100%;margin-top:8px}
+ #status{margin-top:6px;min-height:18px}
+ #gatepage{display:none;margin-top:8px;gap:10px;align-items:flex-start;flex-wrap:wrap}#gatepage .panel{margin-bottom:10px}
+ #gateleft{max-width:760px}#gateright{flex:1;min-width:480px}
+ #gfiles{max-height:160px;overflow:auto;background:#12151a;margin-top:4px}#gfiles div{padding:8px}#gfiles div.cur{background:#35507a}
+ body.gate #gatepage{display:flex}body.gate #main,body.gate .armonly{display:none}
+ #gatepage td input{width:96px;text-align:center}#gatepage input.bad{border-color:#f0615d}
+ #gateleft table{width:auto}#gateleft td,#gateleft th{padding:6px 8px;position:static}
+ .hold{min-width:150px;padding:24px 14px;font-size:16px}.hold.down{outline:3px solid #f2c14e}
+ button:disabled{opacity:.4}
+</style>
+
+<div class="panel row" style="margin-top:0">
+ <button data-page="arm" class="on">ARM</button><button data-page="gate">GATE</button>
+ <span id="dot" style="font-size:18px">&#9679;</span><span id="conn" style="min-width:260px">connecting ...</span>
+ <button id="enable" class="green">ENABLE ARM</button>
+ <button id="stop" class="red">STOP (hold)</button>
+ <label><input type="checkbox" id="live" checked> Live</label>
+ <span class="dim">Max speed</span><input type="number" id="speed" min="5" max="120" step="5"><span class="dim">deg/s</span>
+ <span class="armonly row" style="margin:0">
+ <span class="dim">Mode</span>
+ <button data-mode="joints">3-finger joints</button><button data-mode="joints2">2-finger joints</button><button data-mode="sliders">Sliders</button>
+ <button data-mode="level">Scoop fix</button>
+ <button id="big" class="on">BIGGER DRAWING</button>
+ <button id="zout">ZOOM &minus;</button><button id="zin">ZOOM +</button>
+ </span>
+</div>
+
+<div id="main">
+ <div id="left">
+  <canvas id="side" width="560" height="330"></canvas>
+  <div class="panel row" id="recbar">
+   <span id="hint" style="width:100%"></span>
+   <button id="recstart" class="green">START</button><button id="recstop" class="red">STOP RECORDING</button>
+   <button data-cmd="add" class="green">ADD INSTANT</button><button data-cmd="rec_discard" class="brown">Discard</button>
+   <span id="rectext" class="dim"></span>
+  </div>
+  <div class="panel row" id="levelbar">
+   <span>Scoop angle from horizontal (+ up)</span><input type="number" id="level" min="-180" max="180" step="5">
+   <button id="flat">Flat (0)</button><button id="down">Down (-90)</button>
+  </div>
+  <div class="row" style="align-items:stretch">
+   <div class="panel" style="text-align:center">Yaw knob (top view)<canvas id="dial" width="190" height="190"></canvas></div>
+   <div class="panel" style="flex:1">Angles (servo degrees)
+    <div id="sliders"></div>
+    <div class="sl"><b>Gate</b><input type="range" id="gate" min="0" max="180"><span id="gatev"></span><i></i></div>
+    <div class="dim">white = target &nbsp; grey = angle reported by the arm</div>
+   </div>
+  </div>
+ </div>
+
+ <div id="right" class="panel">
+  <b>Instants (history)</b>
+  <div class="dim">Tap a row: the arm goes there so you can change it, then Update selected. Time = seconds from the previous instant</div>
+  <div id="tablebox"><table><thead><tr><th>#</th><th>Added</th><th>Yaw</th><th>Shldr</th><th>Elbow</th><th>Scoop</th><th>Time s</th><th>deg/s</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="row">Time to reach (s) <input type="number" id="time" min="0.05" max="60" step="0.5"></div>
+  <div class="row">Whole file takes (s) <input type="number" id="total" min="0.1" step="1"><button id="settotal" class="blue">CHANGE TOTAL TIME</button></div>
+  <div class="row"><button data-cmd="add" class="green">ADD INSTANT</button><button data-cmd="update_row">Update selected</button><button data-cmd="delete" class="brown">Delete</button></div>
+  <div class="row"><button data-cmd="goto">Go to selected</button><button data-cmd="move" data-value="-1">&#9650;</button><button data-cmd="move" data-value="1">&#9660;</button></div>
+  <div class="row"><button data-cmd="play" class="blue">&#9654; PLAY</button><label><input type="checkbox" id="loop"> Loop</label></div>
+  <progress id="progress" max="1" value="0"></progress>
+  <div id="playtext" class="dim"></div>
+  <div id="filename" class="dim" style="margin-top:8px"></div>
+  <div class="row"><button data-cmd="save" class="green">SAVE</button><button data-cmd="new">New file</button><button data-cmd="save_as">Save as...</button><button data-cmd="export" class="green">EXPORT (name it)</button></div>
+  <div class="row"><b>Saved files (tap one to load its history)</b><button data-cmd="refresh">Refresh</button></div>
+  <div id="files"></div>
+ </div>
+</div>
+<div id="gatepage">
+<div id="gateleft">
+ <div class="panel"><b>Gate servo settings</b>
+  <div class="dim">Type the angle or the PWM: the other one follows. Saved automatically.</div>
+  <table><thead><tr><th></th><th>Angle (0-180 deg)</th><th>PWM (500-2500 us)</th><th>Time (s)</th></tr></thead><tbody id="gaterows"></tbody></table>
+  <div id="gatehint" style="color:#f2c14e"></div>
+ </div>
+ <div class="panel">Hold a button: the gate goes there while you press. Let go: it goes back to normal.
+  <div class="row"><button class="hold blue" data-hold="upper">UPPER</button><button class="hold green" data-hold="normal">NORMAL</button><button class="hold brown" data-hold="lower">LOWER</button></div>
+ </div>
+ <div class="panel">Upper, then normal, then lower, each for its time. It ends at normal.
+  <div class="row"><button id="gateaction" class="hold" style="background:#6a3d8a">GATE ACTION</button><span id="gatetext" style="color:#f2c14e"></span></div>
+ </div>
+ <div id="gatenow" class="dim"></div>
+</div>
+<div id="gateright" class="panel">
+ <b>Gate settings (history)</b>
+ <div class="dim">Tap a row: its values fill the boxes (the gate does not move). Then Update selected.</div>
+ <div id="gtablebox" style="max-height:240px;overflow:auto;background:#12151a;margin-top:6px"><table><thead><tr><th>#</th><th>Added</th><th>Up deg</th><th>Up s</th><th>Norm deg</th><th>Norm s</th><th>Low deg</th><th>Low s</th></tr></thead><tbody id="grows"></tbody></table></div>
+ <div class="row"><button data-g="add" class="green">ADD</button><button data-g="update_row">Update selected</button><button data-g="delete" class="brown">Delete</button><button data-g="move" data-value="-1">&#9650;</button><button data-g="move" data-value="1">&#9660;</button></div>
+ <div id="gfilename" class="dim" style="margin-top:8px"></div>
+ <div class="row"><button data-g="save" class="green">SAVE</button><button data-g="new">New file</button><button data-g="save_as">Save as...</button><button data-g="export" class="green">EXPORT (name it)</button></div>
+ <div class="row"><b>Saved files (tap one to load its history)</b><button data-g="refresh">Refresh</button></div>
+ <div id="gfiles"></div>
+</div>
+</div>
+<div id="status"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const key = new URLSearchParams(location.search).get('key');
+const side = $('side'), g = side.getContext('2d'), dial = $('dial'), dg = dial.getContext('2d');
+const COLORS = ['#4ea1ff','#7bd88f','#ffb454'], NAMES = ['Yaw','Shoulder','Elbow','Scoop'];
+let OX = 240, OY = 166, S = 2.9, zoom = 1.6;            // zoom 1 = the drawing of arm_gui.py
+const GRAB = 45;
+document.body.classList.add('big');
+const LIMITS = [[45,225],[16,180],[30,260],[40,250]];
+const HINTS = {joints2: '2-FINGER JOINTS: pull any two circles; the other joints bend to follow. A third finger is ignored.',
+               joints: '3-FINGER JOINTS: pull any circle and the other joints bend to follow; up to three fingers.',
+               touch: 'TOUCH: left finger places the wrist (shoulder and elbow follow), right finger turns the scoop. Mouse: left button = wrist, right button = scoop.'};
+const fingers = new Map();             // pointerId -> {x, y, joint, dx, dy, type, button}
+let st = null, busy = false, pending = {}, yawNew = null, noticeN = -1, noticeAt = 0, last = {};
+
+const px = p => [OX + p[0]*S, OY - p[1]*S];
+const cm = (x, y) => [(x - OX)/S, (OY - y)/S];
+const at = (cv, e) => { const r = cv.getBoundingClientRect();
+                        return [(e.clientX - r.left)*cv.width/r.width, (e.clientY - r.top)*cv.height/r.height]; };
+
+async function post(path, body) {
+  const r = await fetch(path + '?key=' + key, {method: 'POST', body: JSON.stringify(body || {}),
+                                               signal: AbortSignal.timeout(3000)});
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+// ---------------------------------------------------------------- the drawing
+side.addEventListener('pointerdown', e => {
+  if (!st || st.playing) return;
+  const [x, y] = at(side, e), f = {x, y, type: e.pointerType, button: e.button};
+  if (['joints', 'joints2', 'sliders'].includes(st.mode)) {
+    if (st.mode === 'joints2' && fingers.size >= 2) return;
+    const taken = [...fingers.values()].map(v => v.joint);
+    let best = null;
+    for (const j of [1,2,3]) {
+      if (taken.includes(j)) continue;
+      const [jx, jy] = px(st.points[j]), d = Math.hypot(jx - x, jy - y);
+      if (d <= GRAB && (!best || d < best.d)) best = {j, d, dx: jx - x, dy: jy - y};
+    }
+    if (!best) return;
+    Object.assign(f, {joint: best.j, dx: best.dx, dy: best.dy, moved: false});
+  } else if (st.mode === 'level') {
+    const [wx, wy] = px(st.points[2]);
+    if (fingers.size || Math.hypot(wx - x, wy - y) > GRAB) return;
+    Object.assign(f, {joint: 'wrist', dx: wx - x, dy: wy - y, moved: false});
+  }
+  side.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, f);
+  draw();
+});
+side.addEventListener('pointermove', e => {
+  const f = fingers.get(e.pointerId);
+  if (f) { [f.x, f.y] = at(side, e); f.moved = true; }
+});
+for (const n of ['pointerup','pointercancel','lostpointercapture'])
+  side.addEventListener(n, e => { fingers.delete(e.pointerId); draw(); });
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------------------------------------------------------------- yaw knob and sliders
+const dialMove = e => { const [x, y] = at(dial, e);
+  const deg = Math.atan2(x - 95, -(y - 95))*180/Math.PI;
+  yawNew = Math.max(LIMITS[0][0], Math.min(LIMITS[0][1], 135 + deg)); };
+let dialId = null;
+dial.addEventListener('pointerdown', e => { dialId = e.pointerId; dial.setPointerCapture(dialId); dialMove(e); });
+dial.addEventListener('pointermove', e => { if (e.pointerId === dialId) dialMove(e); });
+for (const n of ['pointerup','pointercancel']) dial.addEventListener(n, () => dialId = null);
+NAMES.forEach((name, i) => {
+  $('sliders').insertAdjacentHTML('beforeend', `<div class="sl"><b style="color:${i ? COLORS[i-1] : '#e6e6e6'}">${name}</b>
+    <input type="range" id="s${i}" min="${LIMITS[i][0]}" max="${LIMITS[i][1]}"><span id="v${i}"></span><i id="a${i}"></i></div>`);
+  $('s' + i).addEventListener('input', e => pending[i] = Number(e.target.value));
+});
+
+// ---------------------------------------------------------------- buttons
+async function cmd(name, extra) {
+  const body = Object.assign({cmd: name}, extra || {});
+  st = await post('/cmd', body);
+  const need = st.need;
+  if (need === 'name') {
+    const cur = name.startsWith('gatefile_') ? st.gate_file.name : st.name;
+    const n = prompt('File name:', (cur || '').replace(/\.csv$/, ''));
+    if (n) await cmd(name, Object.assign(body, {name: n}));
+  } else if (need === 'overwrite') {
+    if (confirm(body.name + ' already exists. Replace it?')) await cmd(name, Object.assign(body, {force: true}));
+  } else if (need === 'unsaved') {
+    if (confirm('There are unsaved changes. Discard them?\n(Cancel, then press SAVE, to keep them.)'))
+      await cmd(name, Object.assign(body, {force: true}));
+  } else if (need) {
+    if (confirm(need)) await cmd(name, Object.assign(body, {force: true}));
+  }
+  render();
+}
+document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.cmd === 'new' && st && !st.dirty) {
+    const n = prompt('Name for the new file:'); if (n) cmd('new', {name: n}); return;
+  }
+  const typed = (b.dataset.cmd === 'add' || b.dataset.cmd === 'update_row') && $('time').value;
+  cmd(b.dataset.cmd, typed ? {value: Number(typed)} : b.dataset.value ? {value: Number(b.dataset.value)} : {});
+}));
+// pointerdown, not click: these must work while another finger is on the drawing
+document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('pointerdown', () => {
+  fingers.clear(); cmd('mode', {value: b.dataset.mode}); }));
+$('recstart').addEventListener('pointerdown', () => cmd('rec_start'));
+$('recstop').addEventListener('pointerdown', () => cmd('rec_stop'));
+// once typed in, the box is left alone until the button is pressed
+$('total').addEventListener('input', () => $('total').dataset.typed = '1');
+$('settotal').addEventListener('click', async () => {
+  const v = Number($('total').value); delete $('total').dataset.typed;
+  if (v > 0) await cmd('total', {value: v});
+});
+$('stop').addEventListener('pointerdown', async () => {
+  fingers.clear(); letGo(); pending = {}; yawNew = null; st = await post('/stop'); render(); });
+$('enable').addEventListener('click', async () => {
+  if (!st) return;
+  fingers.clear();
+  if (st.armed) { st = await post('/release'); return render(); }
+  if (!st.connected) return alert('The arm ESP32 is not connected yet.');
+  const how = st.board === 'LOCKED' ? 'First enable since power-up: the servos JUMP there at once, so put the arm there first.'
+                                    : 'It moves there at the speed limit.';
+  if (!confirm('The arm goes to its home pose (all links in one line).\n\n' + how + '\n\nKeep clear of the arm. Enable now?')) return;
+  st = await post('/enable'); render();
+});
+for (const [id, name] of [['live','live'], ['loop','loop']])
+  $(id).addEventListener('change', e => cmd(name, {value: e.target.checked}));
+for (const [id, name] of [['speed','speed'], ['time','time'], ['level','level']])
+  $(id).addEventListener('change', e => { if (e.target.value !== '') cmd(name, {value: Number(e.target.value)}); });
+$('gate').addEventListener('input', e => cmd('gate', {value: Number(e.target.value)}));
+$('big').addEventListener('click', () => {
+  $('big').classList.toggle('on', document.body.classList.toggle('big')); });
+$('flat').addEventListener('click', () => cmd('level', {value: 0}));
+$('down').addEventListener('click', () => cmd('level', {value: -90}));
+
+// ---------------------------------------------------------------- the GATE page
+const POS = ['upper','normal','lower'], KEYS = ['deg','us','time_s'];
+let holding = null, holdSent = true, holdPointer = null, gateQueue = Promise.resolve();
+const holdButtons = document.querySelectorAll('[data-hold]');
+POS.forEach(p => $('gaterows').insertAdjacentHTML('beforeend', `<tr><th style="text-align:left">${p.toUpperCase()}</th>`
+  + KEYS.map(k => `<td><input type="number" step="any" id="g_${p}_${k}"></td>`).join('') + '</tr>'));
+// one send after another, so the last thing typed is what stays
+POS.forEach(p => KEYS.forEach(k => $(`g_${p}_${k}`).addEventListener('input', e => {
+  const value = {pos: p, key: k, text: e.target.value};
+  gateQueue = gateQueue.then(() => cmd('gate_set', {value})).catch(() => {}); })));
+// The held button goes out with every frame, so a press and its release cannot arrive in the wrong order.
+function letGo() { holding = holdPointer = null; holdButtons.forEach(b => b.classList.remove('down')); }
+holdButtons.forEach(b => {
+  b.addEventListener('pointerdown', e => {
+    if (holding) return;
+    holding = b.dataset.hold; holdPointer = e.pointerId; holdSent = false;
+    b.setPointerCapture(e.pointerId); b.classList.add('down'); });
+  for (const n of ['pointerup','pointercancel','lostpointercapture'])
+    b.addEventListener(n, e => {
+      if (e.pointerId !== holdPointer) return;
+      if (holdSent) letGo(); else holdPointer = null;     // a very short tap still goes out once
+      b.classList.remove('down'); });
+});
+$('gateaction').addEventListener('click', () => cmd('gate_action'));
+document.addEventListener('visibilitychange', () => { if (document.hidden) letGo(); });
+document.querySelectorAll('[data-page]').forEach(b => b.addEventListener('pointerdown', () => {
+  fingers.clear(); letGo();
+  document.body.classList.toggle('gate', b.dataset.page === 'gate');
+  document.querySelectorAll('[data-page]').forEach(o => o.classList.toggle('on', o === b)); }));
+
+document.querySelectorAll('[data-g]').forEach(b => b.addEventListener('click', () => {
+  if (!st) return;
+  if (b.dataset.g === 'new' && !st.gate_file.dirty) {
+    const n = prompt('Name for the new gate file:'); if (n) cmd('gatefile_new', {name: n}); return;
+  }
+  // after any setting still on its way
+  gateQueue = gateQueue.then(() => cmd('gatefile_' + b.dataset.g, b.dataset.value ? {value: Number(b.dataset.value)} : {})).catch(() => {});
+}));
+$('grows').addEventListener('click', e => { const r = e.target.closest('tr'); if (!r) return;
+  document.activeElement.blur(); cmd('gatefile_select', {value: Number(r.dataset.n)}); });
+$('gfiles').addEventListener('click', e => { const d = e.target.closest('[data-f]');
+  if (d) cmd('gatefile_open', {name: st.gate_file.files[d.dataset.f][0]}); });
+
+function renderGate() {
+  const h = st.gate_file;
+  html('grows', h.rows.map((r, n) => `<tr data-n="${n}" class="${n === h.selected ? 'sel' : ''}"><td>${n+1}</td><td>${esc(r[0] || '-')}</td>`
+    + r.slice(1).map(v => '<td>' + Math.round(v*10)/10 + '</td>').join('') + '</tr>').join(''));
+  html('gfiles', h.files.map((f, n) => `<div data-f="${n}" class="${f[0] === h.name ? 'cur' : ''}">${esc(f[0])} &nbsp;
+    <span class="dim">(${esc(f[1])}, ${esc(f[2])})</span></div>`).join(''));
+  $('gfilename').textContent = 'File: ' + (h.name || 'new (no name yet)') + (h.dirty ? '   * not saved, press SAVE' : '');
+  for (const p of POS) for (const k of KEYS) {
+    const id = `g_${p}_${k}`, box = $(id), v = st.gate_cfg[p][k];
+    if (idle(id)) box.value = v === null ? '' : k === 'us' ? Math.round(v) : Math.round(v*10)/10;
+    box.classList.toggle('bad', box.value !== '' && v === null);
+  }
+  for (const b of holdButtons)
+    b.disabled = st.gate_cfg[b.dataset.hold].deg === null || st.gate_cfg.normal.deg === null;
+  $('gateaction').disabled = !st.gate_ready;
+  $('gatehint').textContent = st.gate_ready ? '' : 'Fill in all three angles and times to use GATE ACTION.';
+  $('gatetext').textContent = st.gate_text;
+  $('gatenow').textContent = st.gate_now ? `Gate now: ${st.gate_now[0].toFixed(1)} deg   ${Math.round(st.gate_now[1])} us`
+                                         : 'Gate is off: press ENABLE ARM';
+}
+
+// ---------------------------------------------------------------- drawing
+function arm(points, colors, width, dash) {
+  g.lineWidth = width; g.lineCap = 'round'; g.setLineDash(dash || []);
+  for (let k = 0; k < 3; k++) {
+    g.strokeStyle = colors[k]; g.beginPath(); g.moveTo(...px(points[k])); g.lineTo(...px(points[k+1])); g.stroke();
+  }
+  g.setLineDash([]);
+}
+const text = (ctx, s, x, y, color, align) => { ctx.fillStyle = color; ctx.textAlign = align || 'center'; ctx.fillText(s, x, y); };
+const circle = (ctx, x, y, r, stroke, width, fill) => {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  ctx.lineWidth = width; ctx.strokeStyle = stroke; ctx.stroke(); };
+const segment = (x0, y0, x1, y1, color, width) => {
+  g.strokeStyle = color; g.lineWidth = width; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
+
+// Zoomed in, keep the arm in the middle. The view never moves under a finger that is on the drawing.
+function view() {
+  if (fingers.size) return;
+  S = 2.9*zoom;
+  if (zoom === 1) { OX = 240; OY = 166; return; }
+  const mid = i => (Math.min(...st.points.map(p => p[i])) + Math.max(...st.points.map(p => p[i])))/2;
+  OX = 280 - mid(0)*S; OY = 165 + mid(1)*S;
+}
+function zoomBy(d) { zoom = Math.max(1, Math.min(2.2, Math.round((zoom + d)*10)/10)); draw(); }
+$('zin').addEventListener('click', () => zoomBy(0.3));
+$('zout').addEventListener('click', () => zoomBy(-0.3));
+
+function draw() {
+  if (!st) return;
+  view();
+  g.clearRect(0, 0, 560, 330); g.font = '11px sans-serif';
+  for (let c = -50; c <= 50; c += 10) {
+    const x = px([c, 0])[0], y = px([0, c])[1];
+    segment(x, 6, x, 324, '#1c212b', 1); segment(6, y, 554, y, '#1c212b', 1);
+    if (c) { text(g, c, x, 322, '#4a5262'); text(g, c, 10, y - 4, '#4a5262', 'left'); }
+  }
+  segment(6, OY, 554, OY, '#3a4254', 2);
+  g.fillStyle = '#3a4254'; g.fillRect(OX - 22, OY - 14, 24, 54); text(g, 'base', OX - 10, OY + 30, '#e6e6e6');
+  text(g, 'side view, cm', 546, 14, '#8a919e', 'right');
+  if (st.ghost) arm(st.ghost, ['#3b5068','#3b5068','#3b5068'], 6, [4,3]);
+  if (st.actual) arm(st.actual, ['#555c6b','#555c6b','#555c6b'], 14);
+  arm(st.points, COLORS, 8);
+  const held = [...fingers.values()].map(f => f.joint);
+  for (let j = 1; j <= 3; j++) {
+    const [x, y] = px(st.points[j]);
+    circle(g, x, y, (st.mode.startsWith('joints') ? 14 : 9) + 4*(zoom - 1), COLORS[j-1], 3, held.includes(j) ? COLORS[j-1] : '#101319');
+    text(g, Math.round(st.pose[j]) + '\u00b0', x, y + 27, '#e6e6e6');
+  }
+  if (st.mode === 'level') {
+    const [x, y] = px(st.points[2]);
+    g.setLineDash([3,3]); segment(x - 60, y, x + 90, y, '#f2c14e', 1); g.setLineDash([]);
+    circle(g, x, y, 17, '#f2c14e', 2);
+    text(g, 'scoop held at ' + Math.round(st.level_deg) + '\u00b0 from horizontal', 12, 32, '#f2c14e', 'left');
+  }
+  for (const f of fingers.values()) circle(g, f.x, f.y, 30, '#f2c14e', 1);
+  const tip = st.points[3];
+  text(g, `scoop tip: ${Math.round(tip[0])} cm forward, ${Math.round(tip[1])} cm up   (fingers: ${fingers.size})`, 12, 14, '#8a919e', 'left');
+
+  dg.clearRect(0, 0, 190, 190); dg.font = '12px sans-serif';
+  circle(dg, 95, 95, 70, '#3a4254', 2);
+  dg.beginPath(); dg.arc(95, 95, 70, -Math.PI, 0); dg.lineWidth = 6; dg.strokeStyle = '#35507a'; dg.stroke();
+  dg.fillStyle = '#3a4254'; dg.fillRect(83, 79, 24, 32);
+  text(dg, 'FORWARD', 95, 16, '#8a919e');
+  const a = (st.pose[0] - 135)*Math.PI/180, x = 95 + 70*Math.sin(a), y = 95 - 70*Math.cos(a);
+  dg.beginPath(); dg.moveTo(95, 95); dg.lineTo(x, y); dg.lineWidth = 4; dg.strokeStyle = '#e6e6e6'; dg.stroke();
+  circle(dg, x, y, 12, '#4ea1ff', 3, '#e6e6e6');
+  text(dg, 'yaw ' + Math.round(st.pose[0]) + '\u00b0', 95, 182, '#e6e6e6');
+}
+
+const idle = id => document.activeElement !== $(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+function html(id, value) { if (last[id] !== value) { $(id).innerHTML = value; last[id] = value; } }
+
+function render() {
+  $('dot').style.color = !st.connected ? '#f0615d' : st.armed ? '#5fd38d' : '#f2c14e';
+  $('conn').textContent = !st.connected ? 'arm ESP32 not connected'
+    : 'ESP32 #2 connected   arm: ' + st.board + (st.volts != null ? '   ' + st.volts.toFixed(1) + ' V' : '')
+      + (st.locked ? '   FIRMWARE LOCKED' : '');
+  $('enable').textContent = st.armed ? 'RELEASE ARM' : 'ENABLE ARM';
+  $('enable').className = st.armed ? 'brown' : 'green';
+  $('live').checked = st.live; $('loop').checked = st.loop;
+  if (idle('speed')) $('speed').value = st.speed;
+  if (idle('time')) $('time').value = st.time_s;
+  if (idle('level')) $('level').value = Math.round(st.level_deg);
+  if (idle('gate')) $('gate').value = st.gate;
+  $('gatev').textContent = Math.round(st.gate);
+  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === st.mode));
+  $('recbar').style.display = ['joints', 'joints2', 'touch', 'level'].includes(st.mode) ? 'flex' : 'none';
+  $('levelbar').style.display = st.mode === 'level' ? 'flex' : 'none';
+  $('hint').textContent = HINTS[st.mode] || '';
+  $('recstart').disabled = st.recording !== null; $('recstop').disabled = st.recording === null;
+  $('recstart').style.opacity = st.recording !== null ? .4 : 1; $('recstop').style.opacity = st.recording === null ? .4 : 1;
+  $('rectext').textContent = st.recording !== null ? `recording ${st.recording.toFixed(1)} s, ${st.recorded} points`
+    : st.recorded ? `${st.recorded} points recorded: press ADD INSTANT to add them all`
+    : `START, move, STOP: a point every ${st.mode === 'level' ? '0.25' : '1'} s, then ADD INSTANT`;
+  if (idle('total') && !$('total').dataset.typed) $('total').value = st.total ? Math.round(st.total*10)/10 : '';
+  for (let i = 0; i < 4; i++) {
+    if (idle('s' + i)) $('s' + i).value = st.pose[i];
+    $('s' + i).disabled = st.playing || (i > 0 && st.mode === 'level');
+    $('v' + i).textContent = Math.round(st.pose[i]) + '\u00b0';
+    $('a' + i).textContent = st.actual_deg ? Math.round(st.actual_deg[i]) + '\u00b0' : '';
+  }
+  html('rows', st.rows.map((r, n) => `<tr data-n="${n}" class="${n === st.selected ? 'sel' : ''} ${r.fast ? 'fast' : ''}">
+    <td>${n+1}</td><td>${esc(r.stamp || '-')}</td>${r.angles.map(a => '<td>' + Math.round(a) + '</td>').join('')}
+    <td>${r.time}</td><td>${Math.round(r.speed)}</td></tr>`).join(''));
+  html('files', st.files.map((f, n) => `<div data-f="${n}" class="${f[0] === st.name ? 'cur' : ''}">${esc(f[0])} &nbsp;
+    <span class="dim">(${esc(f[1])}, ${esc(f[2])})</span></div>`).join(''));
+  $('filename').textContent = 'File: ' + (st.name || 'new (no name yet)') + (st.dirty ? '   * not saved, press SAVE' : '');
+  $('progress').value = st.play && st.play[1] ? st.play[0]/st.play[1] : 0;
+  $('playtext').textContent = st.play ? `step ${st.play[2]} of ${st.rows.length}    ${st.play[0].toFixed(1)} / ${st.play[1].toFixed(1)} s`
+                                      : `${st.rows.length} instants, ${st.total.toFixed(1)} s in total`;
+  if (st.notice_n !== noticeN) { noticeN = st.notice_n; noticeAt = Date.now(); }
+  $('status').textContent = st.notice && Date.now() - noticeAt < 10000 ? st.notice
+    : st.overload ? 'Over-current stop on the board: ' + st.overload
+    : !st.connected ? 'Plug the arm ESP32 into the Jetson. You can still plan and record instants without it.'
+    : !st.armed ? 'Preview only: press ENABLE ARM to move the real arm.' : '';
+  renderGate();
+  draw();
+}
+$('rows').addEventListener('click', e => { const r = e.target.closest('tr'); if (r) cmd('select', {value: Number(r.dataset.n)}); });
+$('files').addEventListener('click', e => { const d = e.target.closest('[data-f]'); if (d) cmd('open', {name: st.files[d.dataset.f][0]}); });
+
+// ---------------------------------------------------------------- the frame sent to the Jetson
+setInterval(async () => {
+  if (busy || document.hidden) return;
+  busy = true;
+  const body = {epoch: st ? st.epoch : null, drags: {}, touches: {}, sliders: pending, yaw: yawNew, goal: null, hold: holding};
+  holdSent = true;
+  if (holding && holdPointer === null) letGo();          // the short tap is on its way: release next frame
+  for (const [id, f] of fingers) {
+    if (st.mode === 'touch') body.touches[f.type === 'mouse' ? (f.button === 2 ? 'm3' : 'm1') : id] = cm(f.x, f.y);
+    else if (f.moved && f.joint === 'wrist') body.goal = cm(f.x + f.dx, f.y + f.dy);
+    else if (f.moved) body.drags[f.joint] = cm(f.x + f.dx, f.y + f.dy);
+  }
+  pending = {}; yawNew = null;
+  try { st = await post('/update', body); render(); }
+  catch (err) { $('status').textContent = 'NO CONNECTION to the Jetson'; }
+  busy = false;
+}, 50);
+</script>

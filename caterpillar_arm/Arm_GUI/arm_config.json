@@ -1,0 +1,21 @@
+{
+  "_note": "Edit this file to match the real arm. Servo order everywhere: yaw, shoulder, elbow, scoop. Angles are servo angles of the 270-degree servos.",
+
+  "link_lengths_cm": [23, 18, 12],
+
+  "_limits": "Measured on the arm. Must equal MIN_DEG / MAX_DEG / HOME_DEG in ESP32_2_Sensors_Servos.ino (a test checks this). Yaw 45..225 centre 135; shoulder 16 (forward) .. 180 (backward) centre 135; elbow 30 (backward) .. 260 (forward) centre 200; scoop 40 (back) .. 250 (forward) centre 135. Home = every joint at its centre = the three links in one straight line.",
+  "min_deg":  [45, 16, 30, 40],
+  "max_deg":  [225, 180, 260, 250],
+  "home_deg": [135, 135, 200, 135],
+
+  "_drawing": "Side view. Shoulder link angle above horizontal = shoulder_sign * (servo - shoulder_offset); each next link is measured from the previous one. Shoulder: 135 = pointing straight forward (horizontal), a lower servo angle raises it, a higher one swings it down toward the ground (checked on the real arm). Elbow: a higher servo angle = bending up (checked on the real arm). Scoop: a higher servo angle = bending up (anticlockwise; reversed 2027-01-02 because the drawing was mirrored on the real arm). The reference angle (200 / 135) = link in line with the one before. At home all three links are in one horizontal line. GUESSES: change sign/offset until the drawing matches the real arm.",
+  "sign":   [-1, 1, 1],
+  "offset": [135, 200, 135],
+
+  "_yaw": "Top view dial. 135 deg on the servo = straight ahead. yaw_sign -1 swaps left and right.",
+  "yaw_center_deg": 135,
+  "yaw_sign": 1,
+
+  "max_speed_dps": 60,
+  "default_move_time_s": 2.0
+}

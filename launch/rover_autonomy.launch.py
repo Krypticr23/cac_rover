@@ -13,8 +13,8 @@ team's ESP32 drive link, on the wall clock.
     ros2 launch cac_rover rover_autonomy.launch.py ... mission:=true
     # ... with the 4-servo arm (bot_arm; zero and trim it first, bot_arm README):
     #     dig, curl, dump into the hopper, carry, unload, as autonomy.launch.py arm:=servo
-    ros2 launch cac_rover rover_autonomy.launch.py ... arm:=servo arm_backend:=serial \\
-        arm_port:=/dev/ttyUSB1 mission:=true
+    ros2 launch cac_rover rover_autonomy.launch.py ... arm:=servo \\
+        arm_port:=/dev/serial/by-id/... mission:=true
     # ... the same, with no pile built: face x 7.6, lane y 2.5 (arena metres)
     ros2 launch cac_rover rover_autonomy.launch.py ... mission:=true pile:=7.6,2.5
 
@@ -35,8 +35,10 @@ What runs
                          or --real --arm servo with arm:=servo
   bot_arm servo_driver   arm:=servo only: /arm/pose -> the 4 servos (arm_backend,
                          arm_port); publishes the arm joints on /joint_states for the
-                         URDF. The hopper GATE has no servo yet: the mission's gate
-                         commands (/hopper/gate_cmd) reach nothing on this robot
+                         URDF. Default backend esp32_arm = the team's arm board
+                         (ESP32_2_Servos_Only). The hopper GATE is its 5th servo: it
+                         moves only once its angles are set in bot_arm
+                         config/profile_esp32_arm.yaml
 
 Defaults (2026-12-21): the camera does the work, the lidar only backs it up
 (lidar:=assist; the 2027 wall rule, see depth_wall_mask.py): wheel odometry
@@ -176,6 +178,12 @@ def launch_setup(context):
                                        '-p', f'frame_every:={a["frame_every"]}'],
                                   name='run_logger', output='screen'))
     servo = a['arm'] == 'servo'
+    if servo and a['arm_backend'] == 'esp32_arm':
+        if not a['arm_port']:
+            raise RuntimeError('arm:=servo needs arm_port:= the ARM board (ls /dev/serial/by-id). '
+                               'The drive board is a different one.')
+        # driver and mission must use the same poses: those within the real arm's limits
+        out.append(SetEnvironmentVariable('BOT_ARM_PROFILE', 'esp32_arm'))
     if servo:
         # the arm's servo driver (bot_arm), real hardware: no robot_state_publisher of its
         # own (rover_real's publishes cac_bot arm:=servo; the driver's /joint_states moves it)
@@ -272,9 +280,9 @@ def generate_launch_description():
         arg('arm', default_value='false',
             description='false: no arm (the drive-only mission); servo: the 4-servo arm '
                         '(BOT_URDF), bot_arm drives it and the mission digs with it'),
-        arg('arm_backend', default_value='',
-            description='arm:=servo: none|serial|pca9685 (empty = bot_arm config/servos.yaml)'),
-        arg('arm_port', default_value='', description='arm:=servo, backend serial: the servo ESP32 port'),
+        arg('arm_backend', default_value='esp32_arm',
+            description='arm:=servo: esp32_arm (the real arm board) | none | serial | pca9685'),
+        arg('arm_port', default_value='', description='arm:=servo: the ARM board, /dev/serial/by-id/...'),
         arg('arm_start_pose', default_value='',
             description='arm:=servo: pose to move to at start (empty = servos limp until the first command)'),
         arg('arm_gui', default_value='false', description='arm:=servo: bot_arm slider panel (needs a display)'),

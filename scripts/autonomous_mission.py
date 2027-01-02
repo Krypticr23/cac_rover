@@ -625,6 +625,9 @@ class AutoLoader(L.Loader):
                 if not at_tgt and self.now() - sent > 1.0:
                     self.pose_pub.publish(String(data=hop))       # resend until accepted
                     sent = self.now()
+                if 'arm board' in st.get('error', ''):
+                    # where the arm is now is unknown: driving on could drag it
+                    raise ArmLost(st['error'])
                 if f'pose {hop}:' in st.get('error', '') and sent > t0:
                     self.event('arm', f'{self.q} -> {hop} refused: {st["error"]}')
                     return False
@@ -1075,6 +1078,10 @@ def measure_face(node, lane_y, secs=2.0):
     return float(np.percentile(xs, 10)), None
 
 
+class ArmLost(Exception):
+    """The arm driver is not there, or its board went silent or restarted."""
+
+
 class TimeUp(Exception):
     """The run's time limit passed (raised from the drive and Nav2 loops, caught in main)."""
 
@@ -1392,10 +1399,16 @@ def main():
     k = 0
     last = None             # (cycle length s, s per scoop) of the last cycle, measured
     lengths = []            # s, every finished cycle
+    arm_ok = True
     carry_s = None          # s, CARRY start -> unloaded, of the last cycle
     pile = None
     try:
         node.set_state('ANCHOR')
+        t_arm = time.time()
+        while node.servo and not node.arm_status:
+            if time.time() - t_arm > 10.0:
+                raise ArmLost('no /arm/status: is the arm driver running (arm_port:=)?')
+            time.sleep(0.1)
         ok = anchor(node, log)
         if ok:
             node.arm_to(node.TRAVEL, 2.0)
@@ -1484,11 +1497,20 @@ def main():
         node.dumping = False
         node.stop()
         node.event('cycle', f'time limit {args.time_limit:.0f} s reached during cycle {k + 1}: stopped')
-    node.arm_to(node.TRAVEL, 2.0)
-    if node.servo:
-        node.arm_to('stow', 0)
+    except ArmLost as e:
+        node.dumping = False
+        node.stop()
+        node.event('arm', f'STOPPED, {e}')
+        arm_ok = False
+    try:
+        if arm_ok:
+            node.arm_to(node.TRAVEL, 2.0)
+            if node.servo:
+                node.arm_to('stow', 0)
+    except ArmLost as e:
+        node.event('arm', f'not folded, {e}')
     node.stop()
-    node.set_state('DONE' if k > 0 else 'FAILED')
+    node.set_state('DONE' if k > 0 and arm_ok else 'FAILED')
     node.publish_status()
     time.sleep(1.5)
     ex.shutdown()
